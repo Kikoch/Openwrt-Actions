@@ -26,12 +26,13 @@
 - **内置**: 中文 LuCI（**仅 bootstrap 主题**）、OpenClash、IPTV（`luci-app-iptv` + `luci-i18n-iptv-zh-cn`）、DDNS、attendedsysupgrade、package-manager、WireGuard、BBR、nft-fullcone、zram-swap、USB3 存储
 - **PON 全栈**: `kmod-airoha-en7572` / `kmod-airoha-xpon` / `kmod-airoha-pon-frontend` / `airoha-ponctl` / `airoha-pond` / `luci-app-pon`
 - **现行构建策略（2026-11-04 起）**: 纯上游基线，只叠加两个上游自己已实测的定点修复，各自可开关：
-  - `patches/airoha-xpon/949-*`：MBI RX 溢出风暴触发 MAC epoch 复位（修 PPPoE 掉线后死锁，上游 issue #49）
+  - `patches/airoha-xpon/949-*`：MBI RX 溢出风暴触发 MAC epoch 复位（修 PPPoE 掉线后死锁，上游 issue #49）；2026-12-01 起同时导出 debugfs 溢出/复位计数器，风暴速率可观测
   - `patches/airoha-kernel/947-01/02`：AN7581 QDMA SRAM 拥塞剖面（修 lan2/lan3 卡 300–500M，上游 PR #64）
   - 手动 dispatch 用 `mbi_fix=no` / `sram_fix=no` 分别关掉。不再自创补丁；CVE-2026-98432 的本地回移补丁已随内核 6.18.60 删除，不要回加。
-- **feeds**: 默认跟随源码自带的 `feeds.conf.default`（等同官方 CI）；`pin_feeds=yes` 才用 `ponwrt-feeds.conf` 钉旧提交。钉旧 feeds 撞过上游组 ID，别「pin 不动只重编」造成混血。
+  - `patches/airoha-rootfs/962-*`：打包前检查 rootfs 目录/关键库 mode，拒绝宿主 ACL/setgid 泄漏导致 `ubus(UID 81)` 起不来（上游 PR #62 draft，`rootfs_perm_check=no` 可关）。
+- **feeds**: 2026-12-01 起默认用 `ponwrt-feeds.conf` 的当天各源 HEAD 快照（源码 pin + 949/947 + feeds 一起可复现）；手动 `pin_feeds=no` 才跟随源码自带 HEAD（等同官方 CI）。旧快照混新源码撞过组 ID，抬源码 pin 时必须同步刷新 feeds。
 - **自动编译**: `auto-build-ponwrt.yml` 每 6 小时比对上游 HEAD，有更新才抬 pin 并触发构建；`force=yes` 可无条件构建一次。
-- **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`release`
+- **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`rootfs_perm_check`、`release`
 - **已验证**: XG-PON 光口、2.5G LAN（EN8811H）、PPPoE、低内存更新方案（`openclash_lowmem_update.sh`，每日 03:00 停服更新）
 
 ### 2. Build ImmortalWrt Cudy TR3000
@@ -90,7 +91,7 @@
 ## 可复现性
 
 - **源码定版**: `build-ponwrt-xg040g.yml` 的 `REPO_REF` 固定 commit，手动 `source_ref` 可覆盖；看门狗抬 pin 时会同步提交并触发构建
-- **feeds**: 默认不钉版本（跟随上游）；需要复现旧构建时显式 `pin_feeds=yes`，并同步确认 `ponwrt-feeds.conf` 的 7 个 feed 提交与源码同期
+- **feeds**: 默认钉在 `ponwrt-feeds.conf`（2026-12-01 快照，7 个 feed）；`pin_feeds=no` 才跟随上游 HEAD。抬源码 pin 时必须重新解析 `feeds.conf.default` 的 7 个 HEAD，别让旧快照混新源码。
 - **dl/ 缓存**: 按 feeds + 配置哈希缓存 `dl/`，重复构建省掉数 GB 重复下载
 - **旧记录清理**: 自动删除 7 天前 / 超出 3 条的 workflow runs，Release 只保留最近 3 个
 

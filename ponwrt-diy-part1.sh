@@ -95,4 +95,32 @@ else
   echo "=== WITH_SRAM_FIX=0: 跳过 947 SRAM 拥塞剖面 (上游默认行为) ==="
 fi
 
+# ---------------------------------------------------------------
+# 962 rootfs 启动权限检查 (2026-12-01, 对应 pbs05/ponwrt PR #62 draft)
+#
+# 症状: 构建宿主目录带继承 ACL/setgid 时, rootfs 里 /etc /sbin 等全局目录
+#       会带上异常 mode, ubus(UID 81) 无法读 /etc/passwd 或执行 /sbin/ubusd,
+#       结果 network/SSH 全挂。PR #62 尚未合并, 这里只做 CI 拒绝, 不修 mode。
+# 关闭方式: 手动运行 workflow 时设 rootfs_perm_check=no。
+# ---------------------------------------------------------------
+ROOTFS_PERM_CHECK="${WITH_ROOTFS_PERM_CHECK:-1}"
+if [ "$ROOTFS_PERM_CHECK" = "1" ]; then
+  if grep -q 'check-rootfs-permissions.py' include/rootfs.mk; then
+    echo "=== 上游已含 rootfs 权限检查, 跳过本地 962 ==="
+  else
+    if ! patch -p1 --forward --batch < "$GITHUB_WORKSPACE/patches/airoha-rootfs/962-rootfs-permission-check.patch"; then
+      echo "FATAL: 962 rootfs 权限检查补丁无法应用 (include/rootfs.mk 布局变了?)"
+      exit 1
+    fi
+    cp "$GITHUB_WORKSPACE/scripts/check-rootfs-permissions.py" scripts/check-rootfs-permissions.py
+    if ! grep -q 'check-rootfs-permissions.py' include/rootfs.mk || [ ! -f scripts/check-rootfs-permissions.py ]; then
+      echo "FATAL: 962 rootfs 权限检查未落地"
+      exit 1
+    fi
+    echo "=== 962 rootfs 权限检查已注入 (make 打包阶段自动拒绝异常 mode) ==="
+  fi
+else
+  echo "=== WITH_ROOTFS_PERM_CHECK=0: 跳过 rootfs 权限检查 ==="
+fi
+
 exit 0

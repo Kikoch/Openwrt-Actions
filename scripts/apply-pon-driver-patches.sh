@@ -81,7 +81,12 @@ check "$XPON_DIR/airoha-xpon-private.h" "mbi_reset_pending"
 check "$XPON_DIR/airoha-xpon-xgpon.c"   "mbi_overrun_streak++"
 check "$XPON_DIR/airoha-xpon-xgpon.c"   "atomic_set(&xpon->mbi_reset_pending, 1)"
 check "$XPON_DIR/airoha-xpon-main.c"    "MBI RX overrun storm"
+# 2026-12-01: issue #49 附件补丁把真实风暴速率暴露到 debugfs, 必须一起落地。
+check "$XPON_DIR/airoha-xpon-diagnostics.c" "mbi_header_overrun_irq: %u"
+check "$XPON_DIR/airoha-xpon-diagnostics.c" "mbi_payload_overrun_irq: %u"
+check "$XPON_DIR/airoha-xpon-diagnostics.c" "mbi_reset: %u"
 
 echo "=== MBI RX 溢出风暴 -> MAC epoch 复位 已注入 ==="
+echo "=== debugfs: /sys/kernel/debug/airoha-xpon-*/mac 暴露 bwm_check/溢出计数/复位计数 ==="
 echo "=== (阈值 32 次 / 最小间隔 60s; 死锁 463s+手动 -> 17.6s 全自动) ==="
 exit 0
