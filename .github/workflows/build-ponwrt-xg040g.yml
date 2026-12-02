@@ -8,6 +8,8 @@
 #   - patches/airoha-xpon/  : 上游 issue #49 的 MBI RX 溢出风暴补丁
 #       症状: int=0x00008000 fifo=0x00000180 刷屏 -> PPPoE 掉线且永不恢复
 #       修法: 风暴达阈值(32次/60s)触发 MAC epoch 复位
+#       观测: 2026-12-01 合入 issue 附件补丁的 debugfs 计数器
+#             (mbi_header/payload_overrun_irq + mbi_reset + bwm_check)
 #       实测: 死锁 463s + 手动 network restart -> 17.6s 全自动 (两型号验证)
 #       应用点: feeds install 之后改 pon_drivers feed 源码
 #   - patches/airoha-kernel/: 上游 PR #64 (draft) 的 947 SRAM 拥塞剖面
@@ -31,7 +33,8 @@
 #   - 上游新增且对本机有用: 928 ppe/bind_rate debugfs 可写、915-02 卸载流带 DSCP、
 #     999 mt7530 trap BPDU/LLDP、KASLR、EN7572 TX 就绪回报+MD32 重载 (驱动 69)
 #   - 机型定义/DTS 逐字未变
-#   - 注意: 默认 feeds 不 pin, 驱动会跟到当时 master; 别"pin 不动只重编"造成混血
+#   - 2026-12-01 起 feeds 默认固定到 ponwrt-feeds.conf (当天各源 HEAD 快照),
+#     避免驱动/包依赖漂移; dispatch 传 pin_feeds=no 才跟随上游 HEAD
 #   自动编译: 由 auto-build-ponwrt.yml 每 6h 检查上游并触发
 #
 # 包组成 2026-10-08: 恢复 IPTV (luci-app-iptv + luci-i18n-iptv-zh-cn),
@@ -54,9 +57,9 @@ on:
         required: false
         default: ""
       pin_feeds:
-        description: "固定 feeds 到 ponwrt-feeds.conf 的旧提交 (默认 no=跟随上游 HEAD)"
+        description: "固定 feeds 到 ponwrt-feeds.conf 的 2026-12-01 快照 (默认 yes; no=跟随上游 HEAD)"
         required: false
-        default: "no"
+        default: "yes"
         type: choice
         options:
           - "no"
@@ -85,6 +88,14 @@ on:
         options:
           - "yes"
           - "no"
+      rootfs_perm_check:
+        description: "打包前拒绝宿主 ACL/setgid 泄漏进 rootfs (上游 PR #62 draft, yes/no)"
+        required: false
+        default: "yes"
+        type: choice
+        options:
+          - "yes"
+          - "no"
       release:
         description: "是否创建 Release (yes/no)"
         required: false
@@ -106,7 +117,10 @@ on:
       # 补丁本身改动必须触发本线; 只影响 PonWrt (不会拉起 TR3000)
       - "patches/airoha-kernel/**"
       - "patches/airoha-xpon/**"
+      - "patches/airoha-rootfs/**"
       - "scripts/apply-pon-driver-patches.sh"
+      - "scripts/check-rootfs-permissions.py"
+      - "scripts/tests/test-rootfs-permissions.py"
       # REPO_REF / 注入逻辑都在这个文件里, 改 pin 必须触发构建。
       # 之前漏了这条 -> 看门狗 bump pin 后只能靠 gh workflow run 单条路径,
       # 一旦那条 dispatch 失效就静默失联 (2026-11-04..11-10 pin 6 天没动)。
@@ -234,14 +248,16 @@ jobs:
 
     - name: Load feeds
       run: |
-        # 默认 (含 push / 定时自动构建) 一律使用源码自带 feeds.conf.default,
-        # 跟随上游 HEAD —— 与 pbs05/ponwrt 官方 CI 完全一致。
-        # 只有显式 pin_feeds=yes 才覆盖成 ponwrt-feeds.conf 里的旧提交 (复现用途)。
-        if [ "${{ github.event.inputs.pin_feeds }}" = "yes" ] && [ -e "$FEEDS_CONF" ]; then
-          echo "pin_feeds=yes: 使用固定 feeds $FEEDS_CONF"
+        # 2026-12-01 起默认固定 feeds: 源码 pin + 949/947 补丁 + feed 快照
+        # 三者要一起可复现。只有显式 pin_feeds=no 才跟随源码自带 HEAD。
+        if [ "${{ github.event.inputs.pin_feeds }}" = "no" ]; then
+          echo "pin_feeds=no: 使用源码自带 feeds.conf.default (跟随上游 HEAD, 等同官方 CI)"
+        elif [ -e "$FEEDS_CONF" ]; then
+          echo "使用固定 feeds $FEEDS_CONF (2026-12-01 快照)"
           cp "$FEEDS_CONF" openwrt/feeds.conf.default
         else
-          echo "使用源码自带 feeds.conf.default (跟随上游 HEAD, 等同官方 CI)"
+          echo "::error::缺少 $FEEDS_CONF, 无法使用默认固定 feeds"
+          exit 1
         fi
         # 语法预检: scripts/feeds 的 parse_file 用 s/#.+$// 去注释, 要求 # 后
         # 至少有一个字符。只有 # 的行不会被剥掉, 随后匹配 src-<type> 失败并 die
@@ -257,6 +273,7 @@ jobs:
         # 非 workflow_dispatch 触发 (push / repository_dispatch) 时 inputs 为空,
         # 表达式判 false -> 默认 '1' 启用。只有手动选 no 才关。
         WITH_SRAM_FIX: ${{ github.event.inputs.sram_fix == 'no' && '0' || '1' }}
+        WITH_ROOTFS_PERM_CHECK: ${{ github.event.inputs.rootfs_perm_check == 'no' && '0' || '1' }}
       run: |
         chmod +x $DIY_P1_SH
         cd openwrt

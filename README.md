@@ -4,7 +4,7 @@
 > Cloud-build OpenWrt / ImmortalWrt / PonWrt firmware with GitHub Actions: pinned source, artifact-level verification before release. Targets Nokia XG-040G-MD (Airoha AN7581 XG-PON) and Cudy TR3000 (MT7981).
 
 基于 GitHub Actions 云编译固件（模板来自 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt)）。
-同一仓库维护**两条固件编译线 + 一条独立安装包线**，产物层校验脚本按线隔离。
+同一仓库维护**两条固件编译线**，产物层校验脚本按线隔离。
 
 设计原则：**源码定版、产物先校验后发布。** 编译成功不等于固件能用 —— `.config` 看着对，产物里可能根本没有目标设备的镜像。
 
@@ -14,11 +14,11 @@
 |---|----------|-----------|------|------|
 | 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [pbs05/ponwrt](https://github.com/pbs05/ponwrt)，`REPO_REF` 由看门狗跟随 master HEAD 自动抬升（当前 `d9dd3a49f7`） | 主力，保留 XG-PON 光口 |
 | 2 | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 / MT7981B | ImmortalWrt 稳定分支（自动探测 + 增量编译） | 日常使用，含 QModem 套件 |
-| 3 | `build-zte-mesh-xg040g.yml` | 16.1 / XG-040G-MD（**不刷固件**） | [cnjn/zte-mesh](https://github.com/cnjn/zte-mesh) + 与线 1 同源的 PonWrt | 独立安装包：4 个 zte-mesh apk + kmod-veth + 可选 qemu-arm-static |
 
-> 已删除的实验线：原「Build ImmortalWrt XG-040G-MD」（DTS / 内核补丁需持续 rebase）与
+> 已删除的实验线：原「Build ImmortalWrt XG-040G-MD」（DTS / 内核补丁需持续 rebase）、
 > 「ONU 线」（`naoki66/ImmortalWrt-for-Gemtek-brightspeed` + `luci-app-onu`，2026-10-09 建、
-> 2026-11-15 删）。要恢复可 `git revert` 对应删除提交。
+> 2026-11-15 删），以及「ZTE Mesh APK for 16.1」独立安装包线（`build-zte-mesh-xg040g.yml`，
+> 2026-11-25 建、2026-12-02 删；16.1 设备端已卸载）。要恢复可 `git revert` 对应删除提交。
 
 ### 1. Build PonWrt XG-040G-MD
 
@@ -26,12 +26,13 @@
 - **内置**: 中文 LuCI（**仅 bootstrap 主题**）、OpenClash、IPTV（`luci-app-iptv` + `luci-i18n-iptv-zh-cn`）、DDNS、attendedsysupgrade、package-manager、WireGuard、BBR、nft-fullcone、zram-swap、USB3 存储
 - **PON 全栈**: `kmod-airoha-en7572` / `kmod-airoha-xpon` / `kmod-airoha-pon-frontend` / `airoha-ponctl` / `airoha-pond` / `luci-app-pon`
 - **现行构建策略（2026-11-04 起）**: 纯上游基线，只叠加两个上游自己已实测的定点修复，各自可开关：
-  - `patches/airoha-xpon/949-*`：MBI RX 溢出风暴触发 MAC epoch 复位（修 PPPoE 掉线后死锁，上游 issue #49）
+  - `patches/airoha-xpon/949-*`：MBI RX 溢出风暴触发 MAC epoch 复位（修 PPPoE 掉线后死锁，上游 issue #49）；2026-12-01 起同时导出 debugfs 溢出/复位计数器，风暴速率可观测
   - `patches/airoha-kernel/947-01/02`：AN7581 QDMA SRAM 拥塞剖面（修 lan2/lan3 卡 300–500M，上游 PR #64）
   - 手动 dispatch 用 `mbi_fix=no` / `sram_fix=no` 分别关掉。不再自创补丁；CVE-2026-98432 的本地回移补丁已随内核 6.18.60 删除，不要回加。
-- **feeds**: 默认跟随源码自带的 `feeds.conf.default`（等同官方 CI）；`pin_feeds=yes` 才用 `ponwrt-feeds.conf` 钉旧提交。钉旧 feeds 撞过上游组 ID，别「pin 不动只重编」造成混血。
+  - `patches/airoha-rootfs/962-*`：打包前检查 rootfs 目录/关键库 mode，拒绝宿主 ACL/setgid 泄漏导致 `ubus(UID 81)` 起不来（上游 PR #62 draft，`rootfs_perm_check=no` 可关）。
+- **feeds**: 2026-12-01 起默认用 `ponwrt-feeds.conf` 的当天各源 HEAD 快照（源码 pin + 949/947 + feeds 一起可复现）；手动 `pin_feeds=no` 才跟随源码自带 HEAD（等同官方 CI）。旧快照混新源码撞过组 ID，抬源码 pin 时必须同步刷新 feeds。
 - **自动编译**: `auto-build-ponwrt.yml` 每 6 小时比对上游 HEAD，有更新才抬 pin 并触发构建；`force=yes` 可无条件构建一次。
-- **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`release`
+- **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`rootfs_perm_check`、`release`
 - **已验证**: XG-PON 光口、2.5G LAN（EN8811H）、PPPoE、低内存更新方案（`openclash_lowmem_update.sh`，每日 03:00 停服更新）
 
 ### 2. Build ImmortalWrt Cudy TR3000
@@ -44,18 +45,6 @@
 - **内置**: 中文 LuCI、zram-swap、adblock-fast 及依赖、QModem 套件（[FUjr/QModem](https://github.com/FUjr/QModem)，src-link 作 feed）、WireGuard
 - **已移除**: DDNS（luci-app-ddns / ddns-scripts*，2026-10-03）；OpenClash（2026-10-19 起不再编入固件，改走 `openclash_lowmem_update.sh` 独立更新方案，刷机后 `apk add` 单独安装）
 - **额外产物**: QModem 独立 apk（`QModem_apk_*` artifact，随 Release 发布），可在其它机器上 `apk add` 安装，不必重刷固件
-
-### 3. Build ZTE Mesh APK for 16.1（独立安装包线）
-
-- **不改固件**：产物是 `zte-mesh-apk-xg040g-*` bundle，scp 到现有 16.1 后跑 `install-on-16.1.sh` 安装。
-- **源码**：PonWrt ref 运行时从线 1 的 `REPO_REF` 读取（保证 kmod 与 6.18.60 内核同版），zte-mesh ref 钉在 workflow 里。
-- **依赖处理**：16.1 实机缺 `kmod-veth` → 本线现编；`ip-full` / `kmod-sched-core` 已在机上，仍打进 bundle 兜底。
-- **为什么要真编内核**：`package/kernel/linux` 的 install 阶段要 `modules.builtin`，而它的依赖链会重跑 `target/linux/prepare` 把内核目录重铺——手工放占位文件必被删。kmod 的 modpost 还要按 `Module.symvers` 校验符号。所以先 `make target/linux/compile` 真编一次，再单独起一个 make 进程编 kmod。
-- **vermagic 覆写（必须）**：kmod 的 `EXTRA_DEPENDS` 是 `kernel (=6.18.60~<md5>-r1)`，md5 = `md5(grep '=[ym]' 内核 .config.set | sort)`。16.1 的内核是「没开 veth」的配置编的，本线为了拿 veth.ko 必须开 `CONFIG_VETH`，配置一变 md5 必变（实测 `~0bec026f…` vs 设备 `~c6936c59…`），apk 会直接拒装。两个 .ko 的 vermagic 字符串实测一致（`6.18.60 SMP mod_unload aarch64`），且 16.1 未开 `CONFIG_MODVERSIONS`（模块无 `__versions` 段），ABI 校验只剩 vermagic，所以按 `EXPECT_VERMAGIC` 覆盖 `.vermagic`，只纠正 apk 元数据。
-- **AArch32（qemu 是必需项，不是可选）**：原厂 `multiapd` 是 ARM32，而 16.1 内核实测**不能** exec 32 位 ELF（`/proc/kallsyms` 里的 `compat_sys_*` 符号是误导——直接 exec 会 ENOEXEC，shell 当脚本读并报 `syntax error: unexpected word`，init 脚本用同一探针所以会判 `compat=0`）。上游 apk 不带模拟器，本线把 Debian bookworm 的 aarch64 静态 `qemu-arm-static` 放进 bundle，安装时拷到 `/usr/lib/zte-mesh/root/`（必须在私有根内，chroot 后才 exec），不塞进任何 apk。
-- **隔离**：独立 dispatch type / concurrency group / cache 前缀 / artifact 前缀，`push.paths` 只含本 workflow，改它不会拉起两条 3.5 小时的固件线。
-- **触发**：push 本 workflow 自动构建；手动 Run 可覆盖两个 ref 或选 `release: yes` 发 Release。
-- **已验证（2026-11-25）**：bundle `202611251858`（run #14）在 16.1 上 `apk add` 一次装成功，`zte-mesh` 服务 running、`zmesh0` attach 到 `br-lan`、`role=master`，原厂 32 位 daemon 经 qemu 常驻（`daemon_restarts=0`，两个 qemu 进程 RSS 约 35 MB）。尚未接入中兴子节点。
 
 ## 产物层校验（本仓库的关键机制）
 
@@ -90,7 +79,7 @@
 ## 可复现性
 
 - **源码定版**: `build-ponwrt-xg040g.yml` 的 `REPO_REF` 固定 commit，手动 `source_ref` 可覆盖；看门狗抬 pin 时会同步提交并触发构建
-- **feeds**: 默认不钉版本（跟随上游）；需要复现旧构建时显式 `pin_feeds=yes`，并同步确认 `ponwrt-feeds.conf` 的 7 个 feed 提交与源码同期
+- **feeds**: 默认钉在 `ponwrt-feeds.conf`（2026-12-01 快照，7 个 feed）；`pin_feeds=no` 才跟随上游 HEAD。抬源码 pin 时必须重新解析 `feeds.conf.default` 的 7 个 HEAD，别让旧快照混新源码。
 - **dl/ 缓存**: 按 feeds + 配置哈希缓存 `dl/`，重复构建省掉数 GB 重复下载
 - **旧记录清理**: 自动删除 7 天前 / 超出 3 条的 workflow runs，Release 只保留最近 3 个
 
@@ -101,7 +90,6 @@
 │   ├── build-ponwrt-xg040g.yml            # 线 1: PonWrt XG-040G-MD
 │   ├── auto-build-ponwrt.yml              # 线 1: 上游更新看门狗 (每 6h)
 │   ├── build-immortalwrt-cudy-tr3000.yml  # 线 2: Cudy TR3000 (自动增量)
-│   ├── build-zte-mesh-xg040g.yml          # 线 3: 16.1 独立安装包 (不刷固件)
 │   └── publish-artifacts-to-release.yml   # 手动发布产物到 Release
 ├── scripts/
 │   ├── verify-firmware.sh                 # 产物层校验 + 归档 (共用实现, 不进任何 paths)
