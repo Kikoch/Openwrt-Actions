@@ -2,11 +2,12 @@
 # Build ZWRT (ZTE ZXHN F7005MV3, 10G-EPON/XG-PON ONU, ZX279133)
 #
 # 与 G7615V2 线的关系:
-#   两条线的**软件包集合刻意完全一致**（PON 全栈 / NPU-SQM / zram / Wi-Fi
-#   mtwifi / Prism / 闪存工具），便于逐包对账。差异只有三处:
+#   两条线的**软件包集合除 Wi-Fi 外完全一致**（PON 全栈 / NPU-SQM / zram /
+#   Prism / 闪存工具）。差异只有四处:
 #     1. target 三件套（DEVICE_zte_f7005mv3）
-#     2. 分区布局断言（kernel 0x700000 + ubi 233M@0x1700000，无 wlan/bbt 段）
-#     3. 首刷通道（本机 U-Boot 网口可用，tftpboot 直灌；G7615V2 只能串口 loady）
+#     2. Wi-Fi：本机 wifi=0，**不带任何 Wi-Fi 组件**（G7615V2 有 MT7916 必须带）
+#     3. 分区布局断言（kernel 0x700000 + ubi 233M@0x1700000，无 wlan/bbt 段）
+#     4. 首刷通道（本机 U-Boot 网口可用，tftpboot 直灌；G7615V2 只能串口 loady）
 #
 # 不要照抄 G7615V2 的分区数字: 本机 kernel 起点 0x700000，G7615V2 是 0x1700000。
 # 差一位就是把固件写到 parameter tags 的光校准区上，BOSA 校准与 MAC/SN 一起报废。
@@ -34,15 +35,6 @@ on:
         description: "ZWRT 源码 ref (留空=用默认 pin 的已知良好版本)"
         required: false
         default: ""
-      wifi:
-        description: "Wi-Fi 驱动 (mtwifi=与 G7615V2 线对齐；本机无射频，装上去是惰性的 / none=不带 / mt76=backports 与内核 7.3 不兼容，仅诊断)"
-        required: false
-        default: "mtwifi"
-        type: choice
-        options:
-          - "mtwifi"
-          - "none"
-          - "mt76"
       skip_verify:
         description: "跳过产物层校验 (仅排障用, yes/no)"
         required: false
@@ -191,67 +183,14 @@ jobs:
 
     - name: Prepare config (extra.config -> .config -> defconfig)
       shell: bash
-      env:
-        # push / repository_dispatch 触发时 inputs 全为空（null），
-        # 用 `|| 'mtwifi'` 兜底；写成 `inputs.wifi == '' && ...` 在 null 上不成立。
-        WIFI: ${{ github.event.inputs.wifi || 'mtwifi' }}
       run: |
         cd openwrt
         cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
-        echo "=== 第一轮 defconfig ==="
-        make defconfig
-        # --- Wi-Fi 驱动三选一，在 defconfig 之后统一裁决 ---
-        # wpad-openssl **不在**剔除列表里: 它是三条路线都要的 AP 本体。
-        # G7615V2 线 Run #3 就是把它一起剔掉又忘了在 mtwifi 分支加回来，
-        # 编译 53 分钟全通过、产物 manifest 缺包，最后死在产物校验。
-        grep -vE 'CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi)' \
-          .config > .config.wifi && mv .config.wifi .config
-        # 注意: 这里不能用 heredoc 追加 —— run 是 YAML 块标量，heredoc 正文
-        # 顶到第 1 列会把块标量提前截断，整份 workflow 变成非法 YAML。
-        # 统一用 printf，所有行保持在块缩进之内。
-        case "$WIFI" in
-          mt76)
-            echo "::warning::Wi-Fi 方式 A (mt76) 在内核 7.3 下会拉入 backports-6.18.55 并编译失败 (ZWRT issue #44)。仅用于诊断，不要出货。"
-            printf '%s\n' \
-              'CONFIG_PACKAGE_kmod-mt7915e=y' \
-              'CONFIG_PACKAGE_kmod-mt7916-firmware=y' \
-              'CONFIG_PACKAGE_wpad-openssl=y' \
-              'CONFIG_PACKAGE_zte-mtwifi-support=y' \
-              '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi is not set' \
-              '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
-              '# CONFIG_PACKAGE_wpad-basic-wolfssl is not set' \
-              '# CONFIG_PACKAGE_wpad-mbedtls is not set' \
-              '# CONFIG_PACKAGE_wpad-wolfssl is not set' >> .config
-            ;;
-          mtwifi)
-            echo "Wi-Fi: 方式 B MTK 闭源 mtwifi（本机无射频，惰性组件；与 G7615V2 线对齐）"
-            printf '%s\n' \
-              'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' \
-              'CONFIG_PACKAGE_zte-mtwifi-support=y' \
-              'CONFIG_PACKAGE_wpad-openssl=y' \
-              '# CONFIG_PACKAGE_kmod-mt7915e is not set' \
-              '# CONFIG_PACKAGE_kmod-mt7916-firmware is not set' \
-              '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
-              '# CONFIG_PACKAGE_wpad-basic-wolfssl is not set' \
-              '# CONFIG_PACKAGE_wpad-mbedtls is not set' \
-              '# CONFIG_PACKAGE_wpad-wolfssl is not set' >> .config
-            ;;
-          none)
-            echo "Wi-Fi: 不带（本机本来就没射频，产物更瘦）"
-            printf '%s\n' \
-              '# CONFIG_PACKAGE_kmod-mt7915e is not set' \
-              '# CONFIG_PACKAGE_kmod-mt7916-firmware is not set' \
-              '# CONFIG_PACKAGE_wpad-openssl is not set' \
-              '# CONFIG_PACKAGE_zte-mtwifi-support is not set' \
-              '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi is not set' >> .config
-            ;;
-          *)
-            echo "FATAL: 未知 wifi 选择 '$WIFI'"
-            exit 1
-            ;;
-        esac
-        echo "WIFI_CHOICE=$WIFI" >> $GITHUB_ENV
-        echo "=== 第二轮 defconfig ==="
+        # 只跑一次 defconfig: extra.config 里已经写死了所有 Wi-Fi 的
+        # "is not set"，不需要像 G7615V2 线那样二次裁决（那边要按输入
+        # 三选一，剔一轮再补一轮）。defconfig 对 .config 里显式 disabled
+        # 的符号会保留原状，不会重新打开。
+        echo "=== defconfig ==="
         make defconfig
 
         # --- 必要的配置层断言（早失败，省 3 小时）---
@@ -264,6 +203,17 @@ jobs:
             FAILAT=1
           fi
         }
+        # 本机 wifi=0，不吃任何 Wi-Fi 组件。反向断言比正向断言更重要：
+        # 只要有一个 wpad 变体或 mtwifi 驱动被别的依赖顺手拉进来，产物就多
+        # 6~8 MiB，且 procd 会去扫一个不存在的射频。发现就当场失败。
+        assert_n() {
+          if grep -qx "CONFIG_$1=y" .config; then
+            echo "FATAL: CONFIG_$1 被打开了（$2）"
+            FAILAT=1
+          else
+            echo "  ✓ CONFIG_$1 未开"
+          fi
+        }
         assert_y TARGET_zte                                "目标板型没选上"
         assert_y TARGET_zte_zx279133                       "子目标没选上"
         assert_y TARGET_zte_zx279133_DEVICE_zte_f7005mv3   "F7005MV3 设备没选上 —— 产物里不会有它的镜像"
@@ -273,10 +223,16 @@ jobs:
         assert_y PACKAGE_zram-swap                          "zram-swap 缺失"
         assert_y PACKAGE_luci-app-prism                     "Prism 代理控制器缺失（DEFAULT:=n, 必须显式开）"
         assert_y PACKAGE_kmod-npu-tun                       "NPU TUN 直通驱动缺失 —— Prism 数据面无硬件加速"
-        # 带 Wi-Fi 就必须带 AP 本体。这条断言是 G7615V2 线 Run #3 失败的直接补丁。
-        if [ "${WIFI:-mtwifi}" != "none" ]; then
-          assert_y PACKAGE_wpad-openssl                     "wpad-openssl 未开 —— 驱动装上也开不出热点"
-        fi
+        # 本机无射频，Wi-Fi 全栈一项都不要
+        assert_n PACKAGE_kmod-zte-mt7916-mtwifi             "本机无射频，mtwifi 驱动不应该出现"
+        assert_n PACKAGE_zte-mtwifi-support                 "本机无射频，mtwifi caldata 不应该出现"
+        assert_n PACKAGE_kmod-mt7915e                       "mt76 会拉 backports-6.18.55，与内核 7.3 冲突"
+        assert_n PACKAGE_kmod-mt7916-firmware               "本机无 MT7916 射频，固件不该打包"
+        assert_n PACKAGE_wpad-openssl                       "本机无 AP，hostapd 本体不该打包"
+        assert_n PACKAGE_wpad-basic-mbedtls                 "本机无 AP，hostapd 变体不该打包"
+        assert_n PACKAGE_wpad-basic-wolfssl                 "本机无 AP，hostapd 变体不该打包"
+        assert_n PACKAGE_wpad-mbedtls                       "本机无 AP，hostapd 变体不该打包"
+        assert_n PACKAGE_wpad-wolfssl                       "本机无 AP，hostapd 变体不该打包"
 
         # 标准 kmod-tun 与 kmod-npu-tun 互斥：前者走不到 ndo_xdp_xmit。
         if grep -qx 'CONFIG_PACKAGE_kmod-tun=y' .config; then
@@ -298,7 +254,7 @@ jobs:
         fi
         [ "$FAILAT" -eq 0 ] || exit 1
         echo "=== 配置断言全部通过 ==="
-        grep -E 'CONFIG_TARGET_zte|CONFIG_PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|kmod-mt7915e|kmod-zte-mt7916-mtwifi|zte-mtwifi-support|wpad-openssl)' .config | sort
+        grep -E 'CONFIG_TARGET_zte|CONFIG_PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|wpad|kmod-mt79|zte-mtwifi)' .config | sort || echo "（无 Wi-Fi 相关符号，符合预期）"
 
     - name: Download package
       id: package
@@ -394,28 +350,17 @@ jobs:
         EXPECT_PROFILE: ${{ env.EXPECT_PROFILE }}
         EXPECT_BOARD: ${{ env.EXPECT_BOARD }}
         REQUIRED_PKGS: zwrt-f7005mv3-required-packages.txt
-        # 按 wifi 选择剔除/替换 wifi 相关条目，否则 wifi=none 时校验会拿
-        # mtwifi 的清单去卡一个没有 mtwifi 的产物 —— 必然失败。
-        # FORBID_PKGS 反向卡互斥驱动，双保险。
+        # 本机 wifi=0，Wi-Fi 全栈一项都不许出现在 manifest 里。
+        # 多一个 wpad 变体就是多 6~8 MiB 闪存 + procd 白扫射频的噪音，
+        # 而 mtwifi 驱动装上去除了占内存没有任何作用。
         # kmod-tun 常驻禁用：标准 tun.ko 与 kmod-npu-tun 互斥。
-        FORBID_PKGS: ${{ env.WIFI_CHOICE == 'mt76' && 'kmod-zte-mt7916-mtwifi kmod-tun' || (env.WIFI_CHOICE == 'mtwifi' && 'kmod-mt7915e kmod-mt7916-firmware kmod-tun' || 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi kmod-tun') }}
+        FORBID_PKGS: "kmod-zte-mt7916-mtwifi zte-mtwifi-support kmod-mt7915e kmod-mt7916-firmware wpad-openssl wpad-basic-mbedtls wpad-basic-wolfssl wpad-mbedtls wpad-wolfssl kmod-tun"
         FORBID_PROFILES: "zte_g7615v2 zte_g7615 zte_g7615av5"
         SOURCE_URL: ${{ env.REPO_URL }}
         SOURCE_REF: ${{ env.SOURCE_REF }}
       run: |
-        # 生成生效版必需包清单
-        WIFI="${WIFI_CHOICE:-mtwifi}"
-        if [ "$WIFI" = "none" ]; then
-          grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi|wpad-openssl' "$REQUIRED_PKGS" > /tmp/req.txt
-        elif [ "$WIFI" = "mt76" ]; then
-          grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|wpad-openssl' "$REQUIRED_PKGS" > /tmp/req.txt
-          printf '%s\n' kmod-mt7915e kmod-mt7916-firmware zte-mtwifi-support wpad-openssl >> /tmp/req.txt
-        else
-          cp "$REQUIRED_PKGS" /tmp/req.txt
-        fi
-        echo "=== 生效版必需包 ($WIFI) ==="
-        grep -vE '^#|^$' /tmp/req.txt | tr '\n' ' '; echo
-        export REQUIRED_PKGS=/tmp/req.txt
+        echo "=== 必需包（不含任何 Wi-Fi 组件）==="
+        grep -vE '^#|^$' "$REQUIRED_PKGS" | tr '\n' ' '; echo
         bash scripts/verify-zwrt-f7005mv3.sh
 
     - name: Check space usage
@@ -446,7 +391,7 @@ jobs:
         body: |
           ZWRT 云编译固件 - ZTE ZXHN F7005MV3 (10G-EPON/XG-PON ONU, ZX279133)
           源码: fxfall/ZWRT @ ${{ env.SOURCE_REF }}
-          Wi-Fi: ${{ env.WIFI_CHOICE }}（本机无射频，该栈为惰性组件，与 G7615V2 线对齐）
+          Wi-Fi: 无（本机 wifi=0，无射频、无 wlan 分区，产物不含任何 Wi-Fi 组件）
           代理: Prism (Mihomo + NPU TUN 直通；核心首次需联网自取)
           编译时间: ${{ env.FILE_DATE }}
           分区: kernel 16 MiB @0x700000 + ubi 233 MiB @0x1700000（前 7 MiB 原厂校准区只读保留）

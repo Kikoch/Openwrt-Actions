@@ -123,29 +123,47 @@ else
 fi
 
 # ---------------------------------------------------------------
-# 3. 配置层: Wi-Fi 双驱动互斥 + wpad + initramfs + Prism NPU 数据面
+# 3. 配置层: 无 Wi-Fi（本机 wifi=0）+ initramfs + Prism NPU 数据面
+#
+# F7005MV3 是纯 PON 网关：/proc/capability 里 wifi=0，DTS 里没有
+# wlan/wlan-1 分区，板子上没有 MT7916。所以这里断的是**反向**条件——
+# 任何 Wi-Fi 组件被打开都算错：
+#   - mtwifi 驱动装上去没有任何作用，只占内存
+#   - wpad 会让 procd 拉起 hostapd/wpa_supplicant 去扫不存在的射频
+#   - kmod-mt7915e 更糟：会拉 backports-6.18.55，内核 7.3 编译必挂
+#     （wireless_nlevent_flush() 签名变更，ZWRT issue #44）
+# 正向断言在 workflow 的 Prepare config 里，这里是第二道闸。
 # ---------------------------------------------------------------
 if [ -f "$SRC/.config" ]; then
-  if grep -qx 'CONFIG_PACKAGE_kmod-mt7915e=y' "$SRC/.config" \
-     && grep -qx 'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' "$SRC/.config"; then
-    fail "mt76 与 mtwifi 两个驱动同时开了 —— 二者互斥, 必然编不过或运行冲突"
+  echo "=== Wi-Fi 应为空（本机无射频）==="
+  for sym in \
+    PACKAGE_kmod-zte-mt7916-mtwifi \
+    PACKAGE_zte-mtwifi-support \
+    PACKAGE_kmod-mt7915e \
+    PACKAGE_kmod-mt7916-firmware \
+    PACKAGE_wpad-openssl \
+    PACKAGE_wpad-basic-mbedtls \
+    PACKAGE_wpad-basic-wolfssl \
+    PACKAGE_wpad-mbedtls \
+    PACKAGE_wpad-wolfssl
+  do
+    if grep -qx "CONFIG_${sym}=y" "$SRC/.config"; then
+      fail "CONFIG_${sym}=y —— 本机 wifi=0，不该有任何 Wi-Fi 组件"
+    fi
+  done
+  # 光有 "is not set" 还不够：kmod-cfg80211/mac80211 若被别的包装进来，
+  # 同样会把 backports-6.18.55 拖进构建链，内核 7.3 下必挂。
+  for sym in kmod-mac80211 kmod-cfg80211 hostapd-common; do
+    if grep -qx "CONFIG_PACKAGE_${sym}=y" "$SRC/.config"; then
+      fail "CONFIG_PACKAGE_${sym}=y —— 本机无 Wi-Fi，这类组件不该出现（会拉 backports 或起空 hostapd）"
+    fi
+  done
+  if [ "$FAIL" -eq 0 ]; then
+    echo "=== Wi-Fi 反向断言通过 ✓ ==="
+  else
+    echo "=== Wi-Fi 断言失败，见上方 FATAL ==="
   fi
-  # 内核 7.3 下 backports-6.18.55 编不过 (wireless_nlevent_flush 签名变更,
-  # ZWRT issue #44)。mtwifi 路线用 in-tree cfg80211.ko，绝不能让这两个符号回来。
-  WIFI_MODE="${WIFI_CHOICE:-mtwifi}"
-  if [ "$WIFI_MODE" != "none" ]; then
-    grep -qx 'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' "$SRC/.config" \
-      || fail "mtwifi 路线下 kmod-zte-mt7916-mtwifi 未开"
-    for sym in kmod-mac80211 kmod-cfg80211; do
-      if grep -qx "CONFIG_PACKAGE_${sym}=y" "$SRC/.config"; then
-        fail "mtwifi 路线下 $sym 被选中 —— 会拉入 backports-6.18.55, 内核 7.3 编译必挂"
-      fi
-    done
-    # Run #3 的教训: wpad 掉了编译照样 53 分钟跑完, 只在产物层暴露。
-    grep -qx 'CONFIG_PACKAGE_wpad-openssl=y' "$SRC/.config" \
-      || fail "wpad-openssl 未开 —— 驱动装上也开不出热点（AP 本体缺失）"
-    echo "=== Wi-Fi 路线断言 (mtwifi + in-tree cfg80211 + wpad-openssl) ✓ ==="
-  fi
+
   if ! grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' "$SRC/.config"; then
     fail "CONFIG_TARGET_ROOTFS_INITRAMFS 未开 —— 没有 initramfs.itb, 首刷流程第一步就断"
   fi

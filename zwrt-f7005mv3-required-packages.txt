@@ -2,9 +2,10 @@
 # 这些包必须出现在固件的 *.manifest 里, 否则 verify-firmware.sh 判定失败,
 # 不上传 artifact、不发布 Release。
 #
-# **本清单与 zwrt-g7615v2-required-packages.txt 刻意逐项一致**（用户要求两条
-# 线"编译的包所含的内容一致"，便于逐包对账）。改一边必须同步改另一边，
-# 否则两条线的产物就开始漂移。
+# **本清单与 zwrt-g7615v2-required-packages.txt 的差异只有 Wi-Fi 一项**：
+# 本机 wifi=0（无射频、无 wlan 分区），不装也不校验任何 Wi-Fi 组件。
+# G7615V2 有 MT7916，那边必须带 mtwifi + wpad-openssl。
+# 其余包逐项一致，便于两条线逐包对账。
 #
 # 只列"缺了就废"的包。可选件不要往这里塞 —— 会让校验变成噪音。
 
@@ -25,15 +26,6 @@ luci-app-zte-sqm
 # kmod-lib-lzo 不列 —— 它是 kmod-zram 的自动依赖, 且设备可能因后端不同而不装。
 kmod-zram
 zram-swap
-
-# Wi-Fi 方式 B (厂商 mtwifi)
-# 本机 wifi=0, 没有射频也没有 wlan 分区, 这套驱动是惰性的 —— 但既然要与
-# G7615V2 线逐包对齐, 就必须同样校验, 否则两条线会悄悄分叉。
-# 不要再列 kmod-cfg80211 / kmod-mac80211 —— 那会拉进 backports-6.18.55,
-# 与内核 7.3 的 wireless_nlevent_flush() 签名冲突, 编译必挂 (ZWRT issue #44)。
-kmod-zte-mt7916-mtwifi
-zte-mtwifi-support
-wpad-openssl
 
 # 代理: Prism (Mihomo 内核 + NPU TUN 直通)
 # 不列 mihomo —— 核心二进制由 Prism 运行时从 GitHub 拉, 不在固件 manifest 里。
