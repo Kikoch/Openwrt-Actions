@@ -1,7 +1,7 @@
 # Openwrt-Actions
 
 > **About（仓库简介，填到 GitHub → About → Description）**
-> Cloud-build OpenWrt / ImmortalWrt / PonWrt firmware with GitHub Actions: pinned source, artifact-level verification before release. Targets Nokia XG-040G-MD (Airoha AN7581 XG-PON) and Cudy TR3000 (MT7981).
+> Cloud-build OpenWrt / ImmortalWrt / PonWrt / ZWRT firmware with GitHub Actions: pinned source, artifact-level verification before release. Targets Nokia XG-040G-MD (Airoha AN7581 XG-PON), Cudy TR3000 (MT7981) and ZTE ZXHN G7615V2 (ZTE ZX279133).
 
 基于 GitHub Actions 云编译固件（模板来自 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt)）。
 同一仓库维护**两条固件编译线 + 一条独立安装包线**，产物层校验脚本按线隔离。
@@ -15,6 +15,7 @@
 | 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [pbs05/ponwrt](https://github.com/pbs05/ponwrt)，`REPO_REF` 由看门狗跟随 master HEAD 自动抬升（当前 `d9dd3a49f7`） | 主力，保留 XG-PON 光口 |
 | 2 | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 / MT7981B | ImmortalWrt 稳定分支（自动探测 + 增量编译） | 日常使用，含 QModem 套件 |
 | 3 | `build-zte-mesh-xg040g.yml` | 16.1 / XG-040G-MD（**不刷固件**） | [cnjn/zte-mesh](https://github.com/cnjn/zte-mesh) + 与线 1 同源的 PonWrt | 独立安装包：4 个 zte-mesh apk + kmod-veth + 可选 qemu-arm-static |
+| 4 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，`REPO_REF` 钉 `cf4a63fcd8` | 新线，含 zram；首刷走串口 `loady`（U-Boot 网口只发不收） |
 
 > 已删除的实验线：原「Build ImmortalWrt XG-040G-MD」（DTS / 内核补丁需持续 rebase）与
 > 「ONU 线」（`naoki66/ImmortalWrt-for-Gemtek-brightspeed` + `luci-app-onu`，2026-10-09 建、
@@ -102,16 +103,19 @@
 │   ├── auto-build-ponwrt.yml              # 线 1: 上游更新看门狗 (每 6h)
 │   ├── build-immortalwrt-cudy-tr3000.yml  # 线 2: Cudy TR3000 (自动增量)
 │   ├── build-zte-mesh-xg040g.yml          # 线 3: 16.1 独立安装包 (不刷固件)
+│   ├── build-zwrt-g7615v2.yml             # 线 4: ZWRT ZXHN G7615V2 (ZX279133)
 │   └── publish-artifacts-to-release.yml   # 手动发布产物到 Release
 ├── scripts/
 │   ├── verify-firmware.sh                 # 产物层校验 + 归档 (共用实现, 不进任何 paths)
 │   ├── verify-ponwrt.sh / verify-tr3000.sh  # 各线专属入口
+│   ├── verify-zwrt-g7615v2.sh             # 线 4 入口: 先断 DTS 分区红线 + initramfs 产物
 │   └── apply-pon-driver-patches.sh       # feeds install 后注入 949 补丁
 ├── patches/
 │   ├── airoha-kernel/947-01, 947-02       # QDMA SRAM 拥塞剖面
 │   └── airoha-xpon/949-*                 # MBI RX 溢出复位
 ├── ponwrt-extra.config / -diy-part1.sh / -diy-part2.sh
 ├── ponwrt-feeds.conf / ponwrt-required-packages.txt
+├── zwrt-g7615v2-extra.config / -required-packages.txt   # 线 4 配置 + 包清单
 ├── cudy-tr3000-extra.config / -diy-part2.sh / -required-packages.txt
 └── cudy-tr3000.last-built-ref             # 已编译的上游版本 (自动回写)
 ```

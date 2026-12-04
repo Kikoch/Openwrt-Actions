@@ -1,0 +1,40 @@
+# ZWRT ZXHN G7615V2 构建的关键包清单 (产物层校验用)
+# 这些包必须出现在固件的 *.manifest 里, 否则 verify-firmware.sh 判定失败,
+# 不上传 artifact、不发布 Release。
+#
+# 只列"缺了就废"的包。可选件不要往这里塞 —— 会让校验变成噪音。
+
+# PON 全栈 (光口失效 = 这台机器失去意义)
+# 来源: ZTE_ONU_COMMON_PACKAGES (target/linux/zte/image/pon-onus.mk)
+kmod-zte-npu-pon
+kmod-zte-direct-ge
+zte-pon-tools
+luci-app-zte-pon
+
+# NPU 流表 / SQM (ZX279133 的 wire-speed fastpath 走这套)
+npu-qos
+sqm-npu-policy
+luci-app-zte-sqm
+
+# zram (本次新增诉求: 512 MiB 机型靠它兜内存)
+# kmod-lib-lzo 不列 —— 它是 kmod-zram 的自动依赖, 且设备可能因后端不同而不装,
+# 列进来会让校验在换压缩后端时误判。
+kmod-zram
+zram-swap
+
+# Wi-Fi 方式 A (开源 mt76)
+# 注意: 若后续把 workflow 的 wifi 输入切成 mtwifi/none, 必须同步改这三行,
+# 否则校验会拿 mt76 的清单去卡一个没有 mt76 的产物 —— 必然失败。
+kmod-mt7915e
+kmod-mt7916-firmware
+zte-mtwifi-support
+
+# 闪存工具 (sysupgrade / ubiformat / nand 操作)
+mtd
+ubi-utils
+nand-utils
+
+# 基础系统 (LuCI + 防火墙, ZTE_ONU_COMMON_PACKAGES 带入)
+luci-base
+luci-mod-admin-full
+firewall4
