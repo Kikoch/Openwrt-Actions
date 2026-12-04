@@ -121,6 +121,16 @@ if [ -f "$SRC/.config" ]; then
      && grep -qx 'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' "$SRC/.config"; then
     fail "mt76 与 mtwifi 两个驱动同时开了 —— README 明确二者互斥, 必然编不过或运行冲突"
   fi
+  # 内核 7.3 下 backports-6.18.55 编不过 (wireless_nlevent_flush 签名变更,
+  # ZWRT issue #44)。mtwifi 路线用 in-tree cfg80211.ko，绝不能让这两个符号回来。
+  if grep -qx 'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' "$SRC/.config"; then
+    for sym in kmod-mac80211 kmod-cfg80211; do
+      if grep -qx "CONFIG_PACKAGE_${sym}=y" "$SRC/.config"; then
+        fail "mtwifi 路线下 $sym 被选中 —— 会拉入 backports-6.18.55, 内核 7.3 编译必挂"
+      fi
+    done
+    echo "=== Wi-Fi 路线断言 (mtwifi + in-tree cfg80211, 无 backports) ✓ ==="
+  fi
   if ! grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' "$SRC/.config"; then
     fail "CONFIG_TARGET_ROOTFS_INITRAMFS 未开 —— 没有 initramfs.itb, 首刷流程第一步就断"
   fi

@@ -16,6 +16,12 @@
 #      没有 luci-app-nikki，硬引要破坏 ^sha 钉死；Prism 才是唯一把 mihomo
 #      数据面和 ZX279133 NPU 流表生命周期绑在一起的实现。标准 kmod-tun
 #      必须禁掉，否则 TUN 走不到 ndo_xdp_xmit，硬件加速白买。
+#   6. Wi-Fi 默认只能走 mtwifi（方式 B）。mt76（kmod-mt7915e）会拉入
+#      kmod-cfg80211 → backports-6.18.55，而 ZWRT 内核是 7.3，
+#      wireless_nlevent_flush() 签名已变，必然编译失败（见 ZWRT issue #44
+#      sy3tem 的复现）。上游 commit 3e0250767b 已把 in-tree cfg80211.ko
+#      打进 kmod-zte-mt7916-mtwifi 并 CONFLICTS kmod-cfg80211，是本 pin
+#      下唯一实测能编译出 Wi-Fi 的路径。mt76 选项仅保留作诊断，别用它出货。
 #
 # 设备侧已实测（2026-12-04）:
 #   - 原厂固件 P1N31 / Linux 5.4.196 / mem=512M / root=/dev/mtdblock13(rootfs2)
@@ -40,13 +46,13 @@ on:
         required: false
         default: ""
       wifi:
-        description: "Wi-Fi 驱动 (mt76=开源推荐 / mtwifi=闭源厂商驱动 / none=不带)"
+        description: "Wi-Fi 驱动 (mtwifi=厂商驱动，7.3 唯一可编译 / mt76=backports 6.18.55 与内核 7.3 不兼容，仅诊断用 / none=不带)"
         required: false
-        default: "mt76"
+        default: "mtwifi"
         type: choice
         options:
-          - "mt76"
           - "mtwifi"
+          - "mt76"
           - "none"
       skip_verify:
         description: "跳过产物层校验 (仅排障用, yes/no)"
@@ -201,9 +207,9 @@ jobs:
       shell: bash
       env:
         # push / repository_dispatch 触发时 inputs 全为空（null），
-        # 用 `|| 'mt76'` 兜底；写成 `inputs.wifi == '' && ...` 在 null 上不成立，
+        # 用 `|| 'mtwifi'` 兜底；写成 `inputs.wifi == '' && ...` 在 null 上不成立，
         # 会漏到 case 的 *) 分支直接 FATAL。
-        WIFI: ${{ github.event.inputs.wifi || 'mt76' }}
+        WIFI: ${{ github.event.inputs.wifi || 'mtwifi' }}
       run: |
         cd openwrt
         cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
@@ -219,7 +225,7 @@ jobs:
         # 统一用 printf，所有行保持在块缩进之内。
         case "$WIFI" in
           mt76)
-            echo "Wi-Fi: 方式 A 开源 mt76"
+            echo "::warning::Wi-Fi 方式 A (mt76) 在内核 7.3 下会拉入 backports-6.18.55 并编译失败 (ZWRT issue #44)。仅用于诊断，不要出货。"
             printf '%s\n' \
               'CONFIG_PACKAGE_kmod-mt7915e=y' \
               'CONFIG_PACKAGE_kmod-mt7916-firmware=y' \
@@ -405,17 +411,19 @@ jobs:
         SOURCE_REF: ${{ env.SOURCE_REF }}
       run: |
         # 生成生效版必需包清单
-        WIFI="${WIFI_CHOICE:-mt76}"
+        WIFI="${WIFI_CHOICE:-mtwifi}"
         case "$WIFI" in
           mt76)   : > /tmp/req-keep.txt ;;
           mtwifi) printf '%s\n' kmod-zte-mt7916-mtwifi > /tmp/req-keep.txt ;;
           none)   : > /tmp/req-keep.txt ;;
         esac
-        if [ "$WIFI" = "mtwifi" ]; then
-          grep -vE 'kmod-mt7915e|kmod-mt7916-firmware' "$REQUIRED_PKGS" > /tmp/req.txt
-          printf 'kmod-zte-mt7916-mtwifi\n' >> /tmp/req.txt
-        elif [ "$WIFI" = "none" ]; then
-          grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support' "$REQUIRED_PKGS" > /tmp/req.txt
+        if [ "$WIFI" = "none" ]; then
+          # wifi=none 时整条无线栈从必检清单剔除，否则校验必挂
+          grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi|wpad-openssl' "$REQUIRED_PKGS" > /tmp/req.txt
+        elif [ "$WIFI" = "mt76" ]; then
+          # 仅诊断用；清单本来是 mtwifi，临时换成 mt76 的必检项
+          grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|wpad-openssl' "$REQUIRED_PKGS" > /tmp/req.txt
+          printf '%s\n' kmod-mt7915e kmod-mt7916-firmware zte-mtwifi-support wpad-openssl >> /tmp/req.txt
         else
           cp "$REQUIRED_PKGS" /tmp/req.txt
         fi

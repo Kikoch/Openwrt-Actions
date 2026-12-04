@@ -22,12 +22,14 @@ luci-app-zte-sqm
 kmod-zram
 zram-swap
 
-# Wi-Fi 方式 A (开源 mt76)
-# 注意: 若后续把 workflow 的 wifi 输入切成 mtwifi/none, 必须同步改这三行,
-# 否则校验会拿 mt76 的清单去卡一个没有 mt76 的产物 —— 必然失败。
-kmod-mt7915e
-kmod-mt7916-firmware
+# Wi-Fi 方式 B (厂商 mtwifi, 内核 7.3 下唯一能编译的路径)
+# kmod-zte-mt7916-mtwifi 的 FILES 含 in-tree cfg80211.ko + mt_wifi.ko；
+# 不要再列 kmod-cfg80211 / kmod-mac80211 —— 那会拉进 backports-6.18.55,
+# 与内核 7.3 的 wireless_nlevent_flush() 签名冲突, 编译必挂 (ZWRT issue #44)。
+# wpad-openssl 是 AP /hostapd 本体, 缺了驱动装上也开不出热点, 必须一起校验。
+kmod-zte-mt7916-mtwifi
 zte-mtwifi-support
+wpad-openssl
 
 # 代理: Prism (Mihomo 内核 + NPU TUN 直通, 本线方案)
 # 不列 mihomo —— 核心二进制由 Prism 运行时从 GitHub 拉, 不在固件 manifest 里。
