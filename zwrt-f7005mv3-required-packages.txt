@@ -1,0 +1,57 @@
+# ZWRT ZXHN F7005MV3 构建的关键包清单 (产物层校验用)
+# 这些包必须出现在固件的 *.manifest 里, 否则 verify-firmware.sh 判定失败,
+# 不上传 artifact、不发布 Release。
+#
+# **本清单与 zwrt-g7615v2-required-packages.txt 刻意逐项一致**（用户要求两条
+# 线"编译的包所含的内容一致"，便于逐包对账）。改一边必须同步改另一边，
+# 否则两条线的产物就开始漂移。
+#
+# 只列"缺了就废"的包。可选件不要往这里塞 —— 会让校验变成噪音。
+
+# PON 全栈 (光口失效 = 这台机器失去意义)
+# 来源: ZTE_ONU_COMMON_PACKAGES (target/linux/zte/image/pon-onus.mk)
+# F7005MV3 的 profile 就定义在 pon-onus.mk 里, 直接继承这套 DEVICE_PACKAGES。
+kmod-zte-npu-pon
+kmod-zte-direct-ge
+zte-pon-tools
+luci-app-zte-pon
+
+# NPU 流表 / SQM (ZX279133 的 wire-speed fastpath 走这套)
+npu-qos
+sqm-npu-policy
+luci-app-zte-sqm
+
+# zram (256 MiB 机型比 G7615V2 的 512 MiB 更依赖它)
+# kmod-lib-lzo 不列 —— 它是 kmod-zram 的自动依赖, 且设备可能因后端不同而不装。
+kmod-zram
+zram-swap
+
+# Wi-Fi 方式 B (厂商 mtwifi)
+# 本机 wifi=0, 没有射频也没有 wlan 分区, 这套驱动是惰性的 —— 但既然要与
+# G7615V2 线逐包对齐, 就必须同样校验, 否则两条线会悄悄分叉。
+# 不要再列 kmod-cfg80211 / kmod-mac80211 —— 那会拉进 backports-6.18.55,
+# 与内核 7.3 的 wireless_nlevent_flush() 签名冲突, 编译必挂 (ZWRT issue #44)。
+kmod-zte-mt7916-mtwifi
+zte-mtwifi-support
+wpad-openssl
+
+# 代理: Prism (Mihomo 内核 + NPU TUN 直通)
+# 不列 mihomo —— 核心二进制由 Prism 运行时从 GitHub 拉, 不在固件 manifest 里。
+luci-app-prism
+kmod-npu-tun
+kmod-nft-tproxy
+kmod-nft-socket
+nftables-json
+ip-full
+ca-bundle
+uclient-fetch
+
+# 闪存工具 (sysupgrade / ubiformat / nand 操作)
+mtd
+ubi-utils
+nand-utils
+
+# 基础系统 (LuCI + 防火墙, ZTE_ONU_COMMON_PACKAGES 带入)
+luci-base
+luci-mod-admin-full
+firewall4

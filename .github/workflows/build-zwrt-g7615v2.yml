@@ -218,7 +218,11 @@ jobs:
         # --- Wi-Fi 驱动三选一，在 defconfig 之后统一裁决 ---
         # 先剔掉 extra.config 里带进来的所有 wifi 相关行，再按输入追加，
         # 这样 extra.config 与 dispatch 输入不会互相打架。
-        grep -vE 'CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7916-firmware|wpad-openssl|zte-mtwifi-support|kmod-zte-mt7916-mtwifi)' \
+        # 注意 wpad-openssl **不在**剔除列表里: 它是三条路线都要的 AP 本体,
+        # 只由本段按路线追加/禁用。Run #3 (47351688866) 就是这里漏了 ——
+        # 剔除后 mtwifi 分支忘了加回来, 编译 53 分钟全通过, 产物 manifest
+        # 里没有 wpad-openssl, 最后死在产物校验。
+        grep -vE 'CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi)' \
           .config > .config.wifi && mv .config.wifi .config
         # 注意: 这里不能用 heredoc 追加 —— run 是 YAML 块标量，heredoc 正文
         # 顶到第 1 列会把块标量提前截断，整份 workflow 变成非法 YAML。
@@ -242,8 +246,13 @@ jobs:
             printf '%s\n' \
               'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' \
               'CONFIG_PACKAGE_zte-mtwifi-support=y' \
+              'CONFIG_PACKAGE_wpad-openssl=y' \
               '# CONFIG_PACKAGE_kmod-mt7915e is not set' \
-              '# CONFIG_PACKAGE_kmod-mt7916-firmware is not set' >> .config
+              '# CONFIG_PACKAGE_kmod-mt7916-firmware is not set' \
+              '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
+              '# CONFIG_PACKAGE_wpad-basic-wolfssl is not set' \
+              '# CONFIG_PACKAGE_wpad-mbedtls is not set' \
+              '# CONFIG_PACKAGE_wpad-wolfssl is not set' >> .config
             ;;
           none)
             echo "Wi-Fi: 不带（仅验证平台；本机将失去无线）"
@@ -282,6 +291,11 @@ jobs:
         assert_y PACKAGE_zram-swap                          "zram-swap 缺失（本线诉求）"
         assert_y PACKAGE_luci-app-prism                     "Prism 代理控制器缺失（DEFAULT:=n, 必须显式开）"
         assert_y PACKAGE_kmod-npu-tun                       "NPU TUN 直通驱动缺失 —— Prism 数据面无硬件加速"
+        # 带 Wi-Fi 就必须带 AP 本体。这条断言是 Run #3 失败的直接补丁:
+        # 没有它, wpad 掉了要等 53 分钟编译完才在产物层发现。
+        if [ "${WIFI:-mtwifi}" != "none" ]; then
+          assert_y PACKAGE_wpad-openssl                     "wpad-openssl 未开 —— 驱动装上也开不出热点"
+        fi
 
         # 标准 kmod-tun 与 kmod-npu-tun 互斥：前者走不到 ndo_xdp_xmit。
         # npu-tun 虽然 PROVIDES:=kmod-tun，但两份都开会让实际加载的驱动不确定。

@@ -1,10 +1,10 @@
 # Openwrt-Actions
 
 > **About（仓库简介，填到 GitHub → About → Description）**
-> Cloud-build OpenWrt / ImmortalWrt / PonWrt / ZWRT firmware with GitHub Actions: pinned source, artifact-level verification before release. Targets Nokia XG-040G-MD (Airoha AN7581 XG-PON), Cudy TR3000 (MT7981) and ZTE ZXHN G7615V2 (ZTE ZX279133).
+> Cloud-build OpenWrt / ImmortalWrt / PonWrt / ZWRT firmware with GitHub Actions: pinned source, artifact-level verification before release. Targets Nokia XG-040G-MD (Airoha AN7581 XG-PON), Cudy TR3000 (MT7981), ZTE ZXHN G7615V2 and ZTE ZXHN F7005MV3 (both ZTE ZX279133).
 
 基于 GitHub Actions 云编译固件（模板来自 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt)）。
-同一仓库维护**两条固件编译线 + 一条独立安装包线**，产物层校验脚本按线隔离。
+同一仓库维护**四条固件编译线 + 一条独立安装包线**，产物层校验脚本按线隔离。
 
 设计原则：**源码定版、产物先校验后发布。** 编译成功不等于固件能用 —— `.config` 看着对，产物里可能根本没有目标设备的镜像。
 
@@ -16,6 +16,7 @@
 | 2 | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 / MT7981B | ImmortalWrt 稳定分支（自动探测 + 增量编译） | 日常使用，含 QModem 套件 |
 | 3 | `build-zte-mesh-xg040g.yml` | 16.1 / XG-040G-MD（**不刷固件**） | [cnjn/zte-mesh](https://github.com/cnjn/zte-mesh) + 与线 1 同源的 PonWrt | 独立安装包：4 个 zte-mesh apk + kmod-veth + 可选 qemu-arm-static |
 | 4 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，`REPO_REF` 钉 `cf4a63fcd8` | 新线，含 zram；Wi-Fi 走厂商 mtwifi（内核 7.3 下 mt76/backports-6.18.55 必挂）；首刷走串口 `loady`（U-Boot 网口只发不收） |
+| 5 | `build-zwrt-f7005mv3.yml` | ZTE ZXHN F7005MV3 / ZX279133（10G-EPON/XG-PON ONU） | 同上，同一 pin `cf4a63fcd8` | 与线 4 **软件包集合完全一致**（便于逐包对账）；分区布局不同（kernel 16M@`0x700000` + ubi 233M@`0x1700000`）；本机 U-Boot 网口可用，首刷走 `tftpboot` 而非 `loady`；本机 `wifi=0`，mtwifi 为惰性组件 |
 
 > 已删除的实验线：原「Build ImmortalWrt XG-040G-MD」（DTS / 内核补丁需持续 rebase）与
 > 「ONU 线」（`naoki66/ImmortalWrt-for-Gemtek-brightspeed` + `luci-app-onu`，2026-10-09 建、
@@ -85,7 +86,8 @@
 - `build-info.txt` — 源码 commit、各 feed commit、编译时间、镜像清单
 
 关键包清单按编译线分开维护：`ponwrt-required-packages.txt`、
-`cudy-tr3000-required-packages.txt`。只放「缺了就废」的包，别塞可选包，
+`cudy-tr3000-required-packages.txt`、`zwrt-g7615v2-required-packages.txt`、
+`zwrt-f7005mv3-required-packages.txt`。只放「缺了就废」的包，别塞可选包，
 否则校验会变成噪音。
 
 ## 可复现性
@@ -104,11 +106,13 @@
 │   ├── build-immortalwrt-cudy-tr3000.yml  # 线 2: Cudy TR3000 (自动增量)
 │   ├── build-zte-mesh-xg040g.yml          # 线 3: 16.1 独立安装包 (不刷固件)
 │   ├── build-zwrt-g7615v2.yml             # 线 4: ZWRT ZXHN G7615V2 (ZX279133)
+│   ├── build-zwrt-f7005mv3.yml            # 线 5: ZWRT ZXHN F7005MV3 (ZX279133, 包集合同线 4)
 │   └── publish-artifacts-to-release.yml   # 手动发布产物到 Release
 ├── scripts/
 │   ├── verify-firmware.sh                 # 产物层校验 + 归档 (共用实现, 不进任何 paths)
 │   ├── verify-ponwrt.sh / verify-tr3000.sh  # 各线专属入口
 │   ├── verify-zwrt-g7615v2.sh             # 线 4 入口: 先断 DTS 分区红线 + initramfs 产物
+│   ├── verify-zwrt-f7005mv3.sh            # 线 5 入口: 先断分区红线（kernel 0x700000 / ubi 0x1700000 / 无 wlan-bbt 段）
 │   └── apply-pon-driver-patches.sh       # feeds install 后注入 949 补丁
 ├── patches/
 │   ├── airoha-kernel/947-01, 947-02       # QDMA SRAM 拥塞剖面
@@ -116,6 +120,7 @@
 ├── ponwrt-extra.config / -diy-part1.sh / -diy-part2.sh
 ├── ponwrt-feeds.conf / ponwrt-required-packages.txt
 ├── zwrt-g7615v2-extra.config / -required-packages.txt   # 线 4 配置 + 包清单
+├── zwrt-f7005mv3-extra.config / -required-packages.txt  # 线 5 配置 + 包清单（与线 4 逐项一致）
 ├── cudy-tr3000-extra.config / -diy-part2.sh / -required-packages.txt
 └── cudy-tr3000.last-built-ref             # 已编译的上游版本 (自动回写)
 ```
