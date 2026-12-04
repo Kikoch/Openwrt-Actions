@@ -29,6 +29,19 @@ kmod-mt7915e
 kmod-mt7916-firmware
 zte-mtwifi-support
 
+# 代理: Prism (Mihomo 内核 + NPU TUN 直通, 本线方案)
+# 不列 mihomo —— 核心二进制由 Prism 运行时从 GitHub 拉, 不在固件 manifest 里。
+# 不列 kmod-zte-npu —— 它由 zx279133/target.mk 的 DEFAULT_PACKAGES 带入,
+#   且 PON 全栈已经依赖它, 列进来等于重复检查。
+luci-app-prism
+kmod-npu-tun
+kmod-nft-tproxy
+kmod-nft-socket
+nftables-json
+ip-full
+ca-bundle
+uclient-fetch
+
 # 闪存工具 (sysupgrade / ubiformat / nand 操作)
 mtd
 ubi-utils

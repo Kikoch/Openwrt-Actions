@@ -8,10 +8,12 @@
 #   文件就触发 —— 于是"改一次共用校验脚本"会把所有线一起拉起来, 每条
 #   3 小时以上白跑。现在共用实现不进任何 paths, 各线引自己的入口文件。
 #
-# 本脚本在共用校验之前先做 ZWRT 专属的**源码层 + 分区红线**断言:
+# 本脚本在共用校验之前先做 ZWRT 专属的**源码层 + 分区红线 + 代理数据面**断言:
 #   G7615V2 的分区布局一旦错位, 后果不是"起不来"而是"把原厂校准区写掉"
 #   (parameter tags 的光校准、wlan 的 MT7916 caldata、尾部 BBT)。
 #   那类损失不可逆, 所以必须在构建阶段就拦死, 不能等到刷完发现。
+#   代理层: Prism 必须配 kmod-npu-tun 且标准 kmod-tun 不能回流, 否则
+#   Mihomo 的 TUN 走不到 ndo_xdp_xmit, NPU 硬件加速等于白买。
 #
 # 参数全部由 workflow 通过环境变量传给 verify-firmware.sh, 见该文件顶部说明。
 # =====================================================================
@@ -92,7 +94,27 @@ else
 fi
 
 # ---------------------------------------------------------------
-# 3. 配置层: Wi-Fi 双驱动互斥 + initramfs 必须开
+# 2b. 源码层: Prism 与 NPU TUN 的绑定关系（上游改动会破坏加速路径）
+# ---------------------------------------------------------------
+PRISM_MK="$SRC/package/fxfall/luci-app-prism/Makefile"
+if [ -f "$PRISM_MK" ]; then
+  grep -qF 'kmod-npu-tun' "$PRISM_MK" \
+    || fail "Prism 的 DEPENDS 里没有 kmod-npu-tun —— 上游改过绑定, 代理将失去 NPU 直通"
+  grep -qF 'kmod-tun' "$PRISM_MK" \
+    || echo "WARN: Prism Makefile 里看不到 kmod-tun 互斥声明, 请人工复核"
+else
+  echo "WARN: 找不到 $PRISM_MK —— 上游可能挪了 Prism 目录"
+fi
+ZTE_MK="$SRC/package/kernel/linux/modules/zte.mk"
+if [ -f "$ZTE_MK" ]; then
+  grep -qF 'PROVIDES:=kmod-tun' "$ZTE_MK" \
+    || fail "kmod-npu-tun 不再 PROVIDES kmod-tun —— 它已不是 tun.ko 的 drop-in 替换, 加速路径失效"
+else
+  echo "WARN: 找不到 $ZTE_MK, 跳过 npu-tun PROVIDES 断言"
+fi
+
+# ---------------------------------------------------------------
+# 3. 配置层: Wi-Fi 双驱动互斥 + initramfs + Prism NPU 数据面
 # ---------------------------------------------------------------
 if [ -f "$SRC/.config" ]; then
   if grep -qx 'CONFIG_PACKAGE_kmod-mt7915e=y' "$SRC/.config" \
@@ -102,6 +124,17 @@ if [ -f "$SRC/.config" ]; then
   if ! grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' "$SRC/.config"; then
     fail "CONFIG_TARGET_ROOTFS_INITRAMFS 未开 —— 没有 initramfs.itb, 首刷流程第一步就断"
   fi
+  # Prism 是本线代理方案；勾上它却没勾 npu-tun = 默认软转发, 与选型目的相悖
+  if ! grep -qx 'CONFIG_PACKAGE_luci-app-prism=y' "$SRC/.config"; then
+    fail "luci-app-prism 未开 —— 本线代理方案缺失（DEFAULT:=n, 必须显式勾选）"
+  fi
+  if ! grep -qx 'CONFIG_PACKAGE_kmod-npu-tun=y' "$SRC/.config"; then
+    fail "kmod-npu-tun 未开 —— Mihomo TUN 走标准 tun.ko, 拿不到 XDP 直灌与硬件校验和卸载"
+  fi
+  if grep -qx 'CONFIG_PACKAGE_kmod-tun=y' "$SRC/.config"; then
+    fail "标准 kmod-tun 回流 —— 与 npu-tun 互斥, 二者同选会让 TUN 加速失效"
+  fi
+  echo "=== 代理数据面断言 (Prism + npu-tun, 无标准 kmod-tun) ✓ ==="
 fi
 
 # ---------------------------------------------------------------

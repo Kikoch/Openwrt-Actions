@@ -11,6 +11,11 @@
 #   4. zram 是本线的**诉求**，必须存在。040 线的 FORBID_PKGS 里明确禁止
 #      zram-swap/kmod-zram（那是 1.9G 内存备机的决定），本机 512 MiB 情况相反，
 #      照抄会把本线的产物判死。
+#   5. 代理走 ZWRT 自研 luci-app-prism（Mihomo 内核 + NPU TUN 直通），
+#      不是 040 线的 OpenClash，也不是外部 Nikki：本线源码树/feeds pin 里
+#      没有 luci-app-nikki，硬引要破坏 ^sha 钉死；Prism 才是唯一把 mihomo
+#      数据面和 ZX279133 NPU 流表生命周期绑在一起的实现。标准 kmod-tun
+#      必须禁掉，否则 TUN 走不到 ndo_xdp_xmit，硬件加速白买。
 #
 # 设备侧已实测（2026-12-04）:
 #   - 原厂固件 P1N31 / Linux 5.4.196 / mem=512M / root=/dev/mtdblock13(rootfs2)
@@ -269,6 +274,15 @@ jobs:
         assert_y TARGET_ROOTFS_INITRAMFS_SEPARATE           "没开分离 ramdisk，FIT 里塞不进 initrd"
         assert_y PACKAGE_kmod-zram                          "zram 内核模块缺失（本线诉求）"
         assert_y PACKAGE_zram-swap                          "zram-swap 缺失（本线诉求）"
+        assert_y PACKAGE_luci-app-prism                     "Prism 代理控制器缺失（DEFAULT:=n, 必须显式开）"
+        assert_y PACKAGE_kmod-npu-tun                       "NPU TUN 直通驱动缺失 —— Prism 数据面无硬件加速"
+
+        # 标准 kmod-tun 与 kmod-npu-tun 互斥：前者走不到 ndo_xdp_xmit。
+        # npu-tun 虽然 PROVIDES:=kmod-tun，但两份都开会让实际加载的驱动不确定。
+        if grep -qx 'CONFIG_PACKAGE_kmod-tun=y' .config; then
+          echo "FATAL: 标准 kmod-tun 与 kmod-npu-tun 同时开启 —— TUN 加速失效"
+          FAILAT=1
+        fi
 
         # 同一 target 下多个 DEVICE 会被 defconfig 收敛成最后一个，最后产物里
         # 可能根本没有 G7615V2。这里明确禁止同族其它设备。
@@ -284,7 +298,7 @@ jobs:
         fi
         [ "$FAILAT" -eq 0 ] || exit 1
         echo "=== 配置断言全部通过 ==="
-        grep -E 'CONFIG_TARGET_zte|CONFIG_PACKAGE_(kmod-zram|zram-swap|kmod-mt7915e|kmod-zte-mt7916-mtwifi|zte-mtwifi-support)' .config | sort
+        grep -E 'CONFIG_TARGET_zte|CONFIG_PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|kmod-mt7915e|kmod-zte-mt7916-mtwifi|zte-mtwifi-support)' .config | sort
 
     - name: Download package
       id: package
@@ -383,7 +397,10 @@ jobs:
         # 按 wifi 选择剔除/替换 wifi 相关条目，否则 wifi=none 时校验会拿
         # mt76 的清单去卡一个没有 mt76 的产物 —— 必然失败。
         # FORBID_PKGS 反向卡互斥驱动，双保险。
-        FORBID_PKGS: ${{ env.WIFI_CHOICE == 'mt76' && 'kmod-zte-mt7916-mtwifi' || (env.WIFI_CHOICE == 'mtwifi' && 'kmod-mt7915e kmod-mt7916-firmware' || 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi') }}
+        # kmod-tun 常驻禁用：标准 tun.ko 与 kmod-npu-tun 互斥，进产物就说明
+        # Prism 的 TUN 数据面退化成软转发。共用脚本用 "^pkg " 行首精确匹配，
+        # 不会误伤 kmod-npu-tun。
+        FORBID_PKGS: ${{ env.WIFI_CHOICE == 'mt76' && 'kmod-zte-mt7916-mtwifi kmod-tun' || (env.WIFI_CHOICE == 'mtwifi' && 'kmod-mt7915e kmod-mt7916-firmware kmod-tun' || 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi kmod-tun') }}
         SOURCE_URL: ${{ env.REPO_URL }}
         SOURCE_REF: ${{ env.SOURCE_REF }}
       run: |
@@ -438,6 +455,7 @@ jobs:
           ZWRT 云编译固件 - ZTE ZXHN G7615V2 (中国联通 FTTR 主网关, ZX279133)
           源码: fxfall/ZWRT @ ${{ env.SOURCE_REF }}
           Wi-Fi: ${{ env.WIFI_CHOICE }}
+          代理: Prism (Mihomo + NPU TUN 直通；核心首次需联网自取)
           编译时间: ${{ env.FILE_DATE }}
           分区: kernel 16 MiB @0x1700000 + ubi 216 MiB @0x2700000（前 23 MiB 原厂校准区只读保留）
 
