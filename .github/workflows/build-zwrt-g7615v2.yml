@@ -16,12 +16,17 @@
 #      没有 luci-app-nikki，硬引要破坏 ^sha 钉死；Prism 才是唯一把 mihomo
 #      数据面和 ZX279133 NPU 流表生命周期绑在一起的实现。标准 kmod-tun
 #      必须禁掉，否则 TUN 走不到 ndo_xdp_xmit，硬件加速白买。
-#   6. Wi-Fi 默认只能走 mtwifi（方式 B）。mt76（kmod-mt7915e）会拉入
+#   6. Wi-Fi 默认走 mtwifi（方式 B）。cf4a63fcd8 下 mt76（kmod-mt7915e）会拉入
 #      kmod-cfg80211 → backports-6.18.55，而 ZWRT 内核是 7.3，
-#      wireless_nlevent_flush() 签名已变，必然编译失败（见 ZWRT issue #44
-#      sy3tem 的复现）。上游 commit 3e0250767b 已把 in-tree cfg80211.ko
-#      打进 kmod-zte-mt7916-mtwifi 并 CONFLICTS kmod-cfg80211，是本 pin
-#      下唯一实测能编译出 Wi-Fi 的路径。mt76 选项仅保留作诊断，别用它出货。
+#      wireless_nlevent_flush() 签名已变，必然编译失败（见 ZWRT issue #44）。
+#      上游 3e0250767b 已把 in-tree cfg80211.ko 打进 kmod-zte-mt7916-mtwifi 并
+#      CONFLICTS kmod-cfg80211，是 mtwifi 唯一能编译的路径。
+#      ⚠ 2026-12-05 升级到 9c7a706 后，05978f5 已修 backports-6.18.55 在 7.3 的
+#      5 处 API（wireless_nlevent_flush 签名、ieee80211_ptr 成员消失等），
+#      mt76 路线重新可编译，留作可测选项（回归对比用）。
+#      交付仍走 mtwifi：issue #53 已在 G7615V2 实机验证双 RC link up + ra0 AP +
+#      WOE armed；2ba99e3 把 zte-mtwifi-support 升到 r5（zte-mtwifi-dat +
+#      mtwifi.sh + luci-app-zte-mtwifi），是 Wi-Fi 能真正 bring-up 的关键。
 #
 # 设备侧已实测（2026-12-04）:
 #   - 原厂固件 P1N31 / Linux 5.4.196 / mem=512M / root=/dev/mtdblock13(rootfs2)
@@ -46,7 +51,7 @@ on:
         required: false
         default: ""
       wifi:
-        description: "Wi-Fi 驱动 (mtwifi=厂商驱动，7.3 唯一可编译 / mt76=backports 6.18.55 与内核 7.3 不兼容，仅诊断用 / none=不带)"
+        description: "Wi-Fi 驱动 (mtwifi=厂商驱动，issue#53 已验证点亮 / mt76=backports，05978f5 已修 7.3 兼容，可回归 / none=不带)"
         required: false
         default: "mtwifi"
         type: choice
@@ -81,10 +86,13 @@ on:
 
 env:
   REPO_URL: https://github.com/fxfall/ZWRT
-  # 上游 master HEAD 2026-12-04 (net: zx279133: drop stray zx279133-np.c hunks
-  # in 428 reverting PON ranging guard)。设备侧取证当天核对过，比这更新的提交
-  # 请手动改这里并重跑。
-  REPO_REF: cf4a63fcd8177f05a0463d7a9ed775f8d8b92a86
+  # 上游 master HEAD 2026-12-05 (zte-pon: fix 10G-EPON 0x24 freeze + dark-TX
+  # BOSA check + TX wedge recovery)。本次升级 cf4a63fcd8 -> 9c7a706 的硬动机
+  # 是 issue #53：cf4a63fcd8 卡在 Wi-Fi r5 修复（2ba99e3）的前一个 commit，
+  # 导致 zte-mtwifi-support 只有 r4（caldata only），ra0/rax0 无法 bring-up。
+  # 9c7a706 之后 Wi-Fi r5 + luci-app-zte-mtwifi 齐备，PON 后端 100% CPU 修复
+  # (ae0a03e) 与 dark-TX BOSA 检查也一并带入。比这更新的提交请手动改这里并重跑。
+  REPO_REF: 9c7a70605bcd1f16a9343bc756752c75dc3555df
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -229,7 +237,7 @@ jobs:
         # 统一用 printf，所有行保持在块缩进之内。
         case "$WIFI" in
           mt76)
-            echo "::warning::Wi-Fi 方式 A (mt76) 在内核 7.3 下会拉入 backports-6.18.55 并编译失败 (ZWRT issue #44)。仅用于诊断，不要出货。"
+            echo "::warning::Wi-Fi 方式 A (mt76)：9c7a706 已含 05978f5（backports-6.18.55 适配 7.3），可编译。但 issue#53 实测验证的是 vendor mtwifi 路线，mt76 仅作回归对比，勿出货。"
             printf '%s\n' \
               'CONFIG_PACKAGE_kmod-mt7915e=y' \
               'CONFIG_PACKAGE_kmod-mt7916-firmware=y' \
@@ -242,11 +250,13 @@ jobs:
               '# CONFIG_PACKAGE_wpad-wolfssl is not set' >> .config
             ;;
           mtwifi)
-            echo "Wi-Fi: 方式 B MTK 闭源 mtwifi（experimental）"
+            echo "Wi-Fi: 方式 B MTK 闭源 mtwifi（r5 bring-up + LuCI，issue#53 验证点亮）"
             printf '%s\n' \
               'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' \
               'CONFIG_PACKAGE_zte-mtwifi-support=y' \
               'CONFIG_PACKAGE_wpad-openssl=y' \
+              'CONFIG_PACKAGE_luci-app-zte-mtwifi=y' \
+              'CONFIG_PACKAGE_luci-i18n-zte-mtwifi-zh-cn=y' \
               '# CONFIG_PACKAGE_kmod-mt7915e is not set' \
               '# CONFIG_PACKAGE_kmod-mt7916-firmware is not set' \
               '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
@@ -433,10 +443,10 @@ jobs:
         esac
         if [ "$WIFI" = "none" ]; then
           # wifi=none 时整条无线栈从必检清单剔除，否则校验必挂
-          grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi|wpad-openssl' "$REQUIRED_PKGS" > /tmp/req.txt
+          grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi|wpad-openssl|luci-app-zte-mtwifi' "$REQUIRED_PKGS" > /tmp/req.txt
         elif [ "$WIFI" = "mt76" ]; then
-          # 仅诊断用；清单本来是 mtwifi，临时换成 mt76 的必检项
-          grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|wpad-openssl' "$REQUIRED_PKGS" > /tmp/req.txt
+          # 仅回归用；luci-app-zte-mtwifi 是 vendor 路线专属，mt76 用标准 wireless LuCI
+          grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|wpad-openssl|luci-app-zte-mtwifi' "$REQUIRED_PKGS" > /tmp/req.txt
           printf '%s\n' kmod-mt7915e kmod-mt7916-firmware zte-mtwifi-support wpad-openssl >> /tmp/req.txt
         else
           cp "$REQUIRED_PKGS" /tmp/req.txt
