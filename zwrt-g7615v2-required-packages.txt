@@ -50,6 +50,13 @@ ip-full
 ca-bundle
 uclient-fetch
 
+# DDNS（DNSPod，从 LsWrt 迁移；immortalwrt/packages feed net/ 下可达）
+# ddns-scripts_dnspod 是独立包提供 DNSPod API。迁移脚本 §E 依赖。
+# i18n 包不进校验清单（可选增强，LUCI_LANG_zh_Hans 已开自动派生）。
+ddns-scripts
+ddns-scripts_dnspod
+luci-app-ddns
+
 # 闪存工具 (sysupgrade / ubiformat / nand 操作)
 mtd
 ubi-utils
