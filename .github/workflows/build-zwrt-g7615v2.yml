@@ -208,6 +208,19 @@ jobs:
     - name: Update and install feeds
       run: |
         cd openwrt
+        # --- feeds pin 纠偏（issue #53 验证绕路）---
+        # ZWRT 9c7a706 的 feeds.conf.default 把 luci 钉到 960e733，但该 commit 在
+        # fxfall/luci 上不存在（GitHub API "No commit found"，主仓 pin 了未同步推），
+        # feeds update 阶段 https fetch 报 "upload-pack: not our ref" 退出 1。
+        # d1117ac = cf4a63fcd8 钉的 luci（已验证可编），且现仍是 fxfall/luci master HEAD。
+        # 我们需要的 luci-app-zte-mtwifi / luci-app-prism 在 ZWRT 主仓 package/zte/，不在此 feed。
+        if grep -q '^src-git luci https://github.com/fxfall/luci.git^960e733' feeds.conf.default; then
+          sed -i 's#fxfall/luci\.git\^960e733f62e13134ecd935bd73a9f36a48be453f#fxfall/luci.git^d1117ac42607d66920a595b5ff27241029449877#' feeds.conf.default
+          echo "feeds pin 纠偏: luci 960e733(上游失效) -> d1117ac(fxfall/luci master HEAD)"
+        else
+          echo "feeds pin 纠偏: SKIP (luci 行已非 960e733，可能上游已修，按原样继续)"
+        fi
+        awk '!/^[[:space:]]*#/ && NF {print "  " $0}' feeds.conf.default | head
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
