@@ -21,12 +21,10 @@
 #      wireless_nlevent_flush() 签名已变，必然编译失败（见 ZWRT issue #44）。
 #      上游 3e0250767b 已把 in-tree cfg80211.ko 打进 kmod-zte-mt7916-mtwifi 并
 #      CONFLICTS kmod-cfg80211，是 mtwifi 唯一能编译的路径。
-#      ⚠ 2026-12-05 升级到 9c7a706 后，05978f5 已修 backports-6.18.55 在 7.3 的
-#      5 处 API（wireless_nlevent_flush 签名、ieee80211_ptr 成员消失等），
-#      mt76 路线重新可编译，留作可测选项（回归对比用）。
-#      交付仍走 mtwifi：issue #53 已在 G7615V2 实机验证双 RC link up + ra0 AP +
-#      WOE armed；2ba99e3 把 zte-mtwifi-support 升到 r5（zte-mtwifi-dat +
-#      mtwifi.sh + luci-app-zte-mtwifi），是 Wi-Fi 能真正 bring-up 的关键。
+#      ⚠ 2026-12-06 升级到 da1043e（上游 M1~M6 批次）。05978f5 已修 backports-6.18.55
+#      在 7.3 的 5 处 API，mt76 路线可编译；96e3785 修 MT7916 DBDC 5G init（issue #81）。
+#      交付仍走 mtwifi：issue #53 实机验证双 RC link up + ra0 AP；2ba99e3 r5 + luci-app-
+#      zte-mtwifi；96e3785 又补 DBDC 5G init / WEXT info / netifd handler EOF spin。
 #
 # 设备侧已实测（2026-12-04）:
 #   - 原厂固件 P1N31 / Linux 5.4.196 / mem=512M / root=/dev/mtdblock13(rootfs2)
@@ -86,13 +84,20 @@ on:
 
 env:
   REPO_URL: https://github.com/fxfall/ZWRT
-  # 上游 master HEAD 2026-12-05 (zte-pon: fix 10G-EPON 0x24 freeze + dark-TX
-  # BOSA check + TX wedge recovery)。本次升级 cf4a63fcd8 -> 9c7a706 的硬动机
-  # 是 issue #53：cf4a63fcd8 卡在 Wi-Fi r5 修复（2ba99e3）的前一个 commit，
-  # 导致 zte-mtwifi-support 只有 r4（caldata only），ra0/rax0 无法 bring-up。
-  # 9c7a706 之后 Wi-Fi r5 + luci-app-zte-mtwifi 齐备，PON 后端 100% CPU 修复
-  # (ae0a03e) 与 dark-TX BOSA 检查也一并带入。比这更新的提交请手动改这里并重跑。
-  REPO_REF: 9c7a70605bcd1f16a9343bc756752c75dc3555df
+  # 上游 master HEAD 2026-12-06 10:28 (zte: zx279133: fix WOE 133 EXT/CPU-DMAD/
+  # timeout registers and add wifi_d15_en opt-out)。
+  # 本次升级 9c7a706 -> da1043e 的关键动机（上游 M1~M6 批次合入）:
+  #   - 0dd007d: G7615V2 DTS 补 11 个 front-panel LEDs + bind mdio0_pins +
+  #     fix C45 BIT(12)（RTL8221B C45-first bus reset 后不再 stall）。Fixes #86 #97
+  #   - 96e3785: MT7916 DBDC 5G init 修复 + WEXT info queries + netifd EOF spin
+  #     (issue #81 5G rax0 不初始化)
+  #   - 2f61e8c/7a38e20: luci-app-prism 修 BusyBox ash multi-FD probe hang (2.0.0-r3/r4)
+  #   - da1043e/66b6767: WOE 133 EXT/CPU-DMAD/timeout registers + MT7916 full-stack fixes
+  #   - 292fdf7/215cfde: zte-pon serialize hw_init + PLL reset + OMCI flow 修复
+  #   - 1ab95e0: M1 平台 primitives (clk/pinctrl/mdio/ssp/zx279201/pcie-msi)
+  # 仍未修: lan1 SGMII 回退 rx_packets=0 (240-phy-zx279133-serdes.patch 只为 10G 加了
+  # 寄存器, 330-net-zx279133-npu-datapath.patch 未动)。
+  REPO_REF: da1043e70665d6fa0173075d2f1516433757e141
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -208,8 +213,8 @@ jobs:
     - name: Update and install feeds
       run: |
         cd openwrt
-        # --- feeds pin 纠偏（issue #53 验证绕路）---
-        # ZWRT 9c7a706 的 feeds.conf.default 把 luci 钉到 960e733，但该 commit 在
+        # --- feeds pin 纠偏（issue #53 验证绕路，da1043e 仍需）---
+        # ZWRT feeds.conf.default 把 luci 钉到 960e733，但该 commit 在
         # fxfall/luci 上不存在（GitHub API "No commit found"，主仓 pin 了未同步推），
         # feeds update 阶段 https fetch 报 "upload-pack: not our ref" 退出 1。
         # d1117ac = cf4a63fcd8 钉的 luci（已验证可编），且现仍是 fxfall/luci master HEAD。
