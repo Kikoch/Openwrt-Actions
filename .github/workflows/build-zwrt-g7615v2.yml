@@ -65,6 +65,14 @@ on:
         options:
           - "no"
           - "yes"
+      usb:
+        description: "xHCI 是否启用 (on=不写 KIKOCH-USB-OFF，用于实机验证 USB 修复 / off=沿用现状禁用两个控制器)"
+        required: false
+        default: "off"
+        type: choice
+        options:
+          - "off"
+          - "on"
       release:
         description: "是否创建 Release (yes/no)"
         required: false
@@ -254,24 +262,34 @@ jobs:
     #      用 uci-defaults 写 config led 段，等效 LuCI「系统 → LED 配置」。
     # ------------------------------------------------------------------
     - name: Apply board patches (USB off / drop LuCI wireless page / LED triggers)
+      env:
+        # 默认 off = 与 009a677 出货镜像一致（USB 不 probe）。
+        # on = 跳过 KIKOCH-USB-OFF，两个 xHCI 正常 probe，用于实机验证冷启修复。
+        USB_MODE: ${{ github.event.inputs.usb || 'off' }}
       run: |
         set -eu
         cd openwrt
+        echo "USB_MODE=$USB_MODE"
 
-        # --- 1) USB 控制器关闭 ---
+        # --- 1) USB 控制器关闭（USB_MODE=on 时跳过，用于验证 USB 冷启修复）---
         DTS=target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615v2.dts
         test -f "$DTS"
-        if ! grep -q 'KIKOCH-USB-OFF' "$DTS"; then
-          {
-            printf '\n'
-            printf '/* KIKOCH-USB-OFF: G7615V2 的 USB PHY/上电时序未适配，xhci 在 root hub\n'
-            printf ' * 枚举阶段 AXI 挂死导致启动循环（2026-12-06 实机事故）。文件末尾覆盖，\n'
-            printf ' * 两个 xHCI 均不 probe。USB 根因确诊后删掉本段即可。\n'
-            printf ' */\n'
-            printf '&usb2 {\n\tstatus = "disabled";\n};\n\n'
-            printf '&usb3 {\n\tstatus = "disabled";\n};\n'
-          } >> "$DTS"
-          echo "[1] DTS: usb2/usb3 -> disabled"
+        if [ "${USB_MODE:-off}" = "on" ]; then
+          if grep -q 'KIKOCH-USB-OFF' "$DTS"; then
+            echo "[1] USB_MODE=on 但 DTS 已含 KIKOCH-USB-OFF -> FATAL"; exit 1
+          fi
+          echo "[1] USB_MODE=on: 跳过 USB-off 覆盖，usb2/usb3 保持上游 status=okay"
+        elif ! grep -q 'KIKOCH-USB-OFF' "$DTS"; then
+            {
+              printf '\n'
+              printf '/* KIKOCH-USB-OFF: G7615V2 的 USB PHY/上电时序未适配，xhci 在 root hub\n'
+              printf ' * 枚举阶段 AXI 挂死导致启动循环（2026-12-06 实机事故）。文件末尾覆盖，\n'
+              printf ' * 两个 xHCI 均不 probe。USB 根因确诊后删掉本段即可。\n'
+              printf ' */\n'
+              printf '&usb2 {\n\tstatus = "disabled";\n};\n\n'
+              printf '&usb3 {\n\tstatus = "disabled";\n};\n'
+            } >> "$DTS"
+            echo "[1] DTS: usb2/usb3 -> disabled"
         fi
 
         # --- 2) 删 LuCI 标准「无线」页（保留 Interfaces/Routing/DHCP/DNS/Diagnostics）---
