@@ -97,7 +97,16 @@ env:
   #   - 1ab95e0: M1 平台 primitives (clk/pinctrl/mdio/ssp/zx279201/pcie-msi)
   # 仍未修: lan1 SGMII 回退 rx_packets=0 (240-phy-zx279133-serdes.patch 只为 10G 加了
   # 寄存器, 330-net-zx279133-npu-datapath.patch 未动)。
-  REPO_REF: da1043e70665d6fa0173075d2f1516433757e141
+  # 009a677a = 2026-12-06 上游最新（da1043e 之后的 5 个提交）:
+  #   9c4c43b QCA WOE ring wrap / TP storm / PPU punt / PCIe delay / G7715V5 WDT
+  #   e6c8e2d ath12k caldata + open-SSID WOE drop + QMI-fail rmmod hang
+  #   b81c31f zte-pon-tools TAGH0201 2183 仅限 SKYW + G7715V5 文档
+  #   790f20a net: zx279133 每次发送回收 TX completion (#93)
+  #   009a677 G7615AV5 板级（ZX279201A UNI57 / 移位寄存器 LED / MT7916 mtwifi）
+  # 与 G7615V2 直接相关的只有 242-pci 补丁: PHY 表 +0x2e4=0x08330100、PHY 就绪后
+  # msleep(100)->(500)。USB/DTS 五个提交都没碰，所以升级不修 USB（仍靠下方
+  # "Apply board patches" 步骤把 usb2/usb3 钉成 disabled）。
+  REPO_REF: 009a677a43c6cfc2d8ee17c83eac47b119a0b422
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -229,6 +238,83 @@ jobs:
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
+    # ------------------------------------------------------------------
+    # 板级补丁（feeds 之后、defconfig 之前）
+    #   1) USB xHCI：上游板级 DTS 自 2950ae2e 起就写死 &usb2 status="okay"
+    #      （&usb3 另由 zx279133-xgpon-onu.dtsi 统一打开），但 G7615V2 的 USB
+    #      PHY/上电序列从未适配：内核 2.32s 在 root hub 枚举首个控制传输处 AXI
+    #      挂死、无 panic 无超时，看门狗复位 → 启动循环（2026-12-06 实机事故，
+    #      TTL 证据见库内《2026-12-06 G7615V2 USB xHCI 挂死根因与 TTL 救回》）。
+    #      这里在板级 DTS 末尾覆盖成 disabled，与 12-05 救砖镜像一致。
+    #   2) LuCI 标准「无线」页：本机射频是 vendor mtwifi（/etc/config/wireless 里
+    #      type='mtwifi'），luci-mod-network 的 mac80211 无线页对本机无意义，与
+    #      luci-app-zte-mtwifi 的 "Wireless (MTK)" 重复 → 移菜单项 + 删视图。
+    #   3) 面板 LED：G7615V2 没有 board.d/01_leds 分支，lan1-4 灯不跟随链路
+    #      （2026-12-06 实机：lan1/lan4 link up 但 4 个 lan 灯 brightness 全 0）。
+    #      用 uci-defaults 写 config led 段，等效 LuCI「系统 → LED 配置」。
+    # ------------------------------------------------------------------
+    - name: Apply board patches (USB off / drop LuCI wireless page / LED triggers)
+      run: |
+        set -eu
+        cd openwrt
+
+        # --- 1) USB 控制器关闭 ---
+        DTS=target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615v2.dts
+        test -f "$DTS"
+        if ! grep -q 'KIKOCH-USB-OFF' "$DTS"; then
+          {
+            printf '\n'
+            printf '/* KIKOCH-USB-OFF: G7615V2 的 USB PHY/上电时序未适配，xhci 在 root hub\n'
+            printf ' * 枚举阶段 AXI 挂死导致启动循环（2026-12-06 实机事故）。文件末尾覆盖，\n'
+            printf ' * 两个 xHCI 均不 probe。USB 根因确诊后删掉本段即可。\n'
+            printf ' */\n'
+            printf '&usb2 {\n\tstatus = "disabled";\n};\n\n'
+            printf '&usb3 {\n\tstatus = "disabled";\n};\n'
+          } >> "$DTS"
+          echo "[1] DTS: usb2/usb3 -> disabled"
+        fi
+
+        # --- 2) 删 LuCI 标准「无线」页（保留 Interfaces/Routing/DHCP/DNS/Diagnostics）---
+        MJ=feeds/luci/modules/luci-mod-network/root/usr/share/luci/menu.d/luci-mod-network.json
+        VJ=feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
+        if [ -f "$MJ" ]; then
+          python3 -c "import json; p='$MJ'; m=json.load(open(p,encoding='utf-8')); k=[x for x in list(m) if x.startswith('admin/network/wireless')]; [m.pop(x,None) for x in k]; json.dump(m,open(p,'w',encoding='utf-8'),indent=chr(9),ensure_ascii=False); open(p,'a',encoding='utf-8').write('\n'); print('[2] menu.d removed:',k or '(key not found)')"
+        else
+          echo "::warning::没找到 luci-mod-network 的 menu.json，跳过无线页移除"
+        fi
+        if [ -f "$VJ" ]; then
+          rm -f "$VJ"
+          echo "[2] deleted view: network/wireless.js"
+        fi
+
+        # --- 3) 面板 LED：lan1-4 跟随链路，wlan 跟随 ra0 ---
+        LEDUD=target/linux/zte/zx279133/base-files/etc/uci-defaults/99-g7615v2-leds
+        mkdir -p "$(dirname "$LEDUD")"
+        {
+          printf '#!/bin/sh\n'
+          printf '# G7615V2 前面板 LED：board.d/01_leds 没有本板分支，这里补 netdev 绑定。\n'
+          printf '# PON/LOS 由 zte-pond 按绿色:pon / 红色:los 的 classdev 名认领，不要接管。\n'
+          printf '[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "zte,g7615v2" ] || exit 0\n\n'
+          printf 'add_led() {\n'
+          printf '\tuci -q delete "system.$1"\n'
+          printf '\tuci set "system.$1=led"\n'
+          printf '\tuci set "system.$1.name=$2"\n'
+          printf '\tuci set "system.$1.sysfs=$3"\n'
+          printf '\tuci set "system.$1.trigger=netdev"\n'
+          printf '\tuci set "system.$1.dev=$4"\n'
+          printf '\tuci set "system.$1.mode=link tx rx"\n'
+          printf '}\n\n'
+          printf 'add_led led_lan1 LAN1 green:lan1 lan1\n'
+          printf 'add_led led_lan2 LAN2 green:lan2 lan2\n'
+          printf 'add_led led_lan3 LAN3 green:lan3 lan3\n'
+          printf 'add_led led_lan4 LAN4 green:lan4 lan4\n'
+          printf '\n# WLAN 灯：vendor mtwifi 的 2.4G 接口是 ra0（5G 的 rax0 不带 tpt 触发器）\n'
+          printf 'add_led led_wlan WLAN green:wlan ra0\n'
+          printf '\nuci commit system\n'
+        } > "$LEDUD"
+        chmod +x "$LEDUD"
+        echo "[3] LED uci-defaults -> $LEDUD"
+
     - name: Prepare config (extra.config -> .config -> defconfig)
       shell: bash
       env:
@@ -245,9 +331,11 @@ jobs:
         # 先剔掉 extra.config 里带进来的所有 wifi 相关行，再按输入追加，
         # 这样 extra.config 与 dispatch 输入不会互相打架。
         # 注意 wpad-openssl **不在**剔除列表里: 它是三条路线都要的 AP 本体,
-        # 只由本段按路线追加/禁用。Run #3 (47351688866) 就是这里漏了 ——
-        # 剔除后 mtwifi 分支忘了加回来, 编译 53 分钟全通过, 产物 manifest
-        # 里没有 wpad-openssl, 最后死在产物校验。
+        # 由 extra.config 独家提供（cp 进来后一直存活），本段不再重复追加。
+        # Run #3 (47351688866) 的坑是当时把它一起 grep -v 掉了、分支又没补回来,
+        # 编译 53 分钟全通过、manifest 里没有 wpad-openssl, 最后死在产物校验。
+        # 现在改成"extra.config 唯一来源 + assert_y 兜底", 既不会漏, 也不会在
+        # .config 里写两遍（同值覆盖无害, 但手维护的两份清单容易再踩）。
         grep -vE 'CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi)' \
           .config > .config.wifi && mv .config.wifi .config
         # 注意: 这里不能用 heredoc 追加 —— run 是 YAML 块标量，heredoc 正文
@@ -259,7 +347,6 @@ jobs:
             printf '%s\n' \
               'CONFIG_PACKAGE_kmod-mt7915e=y' \
               'CONFIG_PACKAGE_kmod-mt7916-firmware=y' \
-              'CONFIG_PACKAGE_wpad-openssl=y' \
               'CONFIG_PACKAGE_zte-mtwifi-support=y' \
               '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi is not set' \
               '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
@@ -272,7 +359,6 @@ jobs:
             printf '%s\n' \
               'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' \
               'CONFIG_PACKAGE_zte-mtwifi-support=y' \
-              'CONFIG_PACKAGE_wpad-openssl=y' \
               'CONFIG_PACKAGE_luci-app-zte-mtwifi=y' \
               'CONFIG_PACKAGE_luci-i18n-zte-mtwifi-zh-cn=y' \
               '# CONFIG_PACKAGE_kmod-mt7915e is not set' \

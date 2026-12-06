@@ -67,3 +67,12 @@ nand-utils
 luci-base
 luci-mod-admin-full
 firewall4
+
+# USB/Wi-Fi 用户态与设备类驱动 (2026-12-06 补齐, 产物层必须能看到)
+usbutils
+kmod-fs-vfat
+kmod-fs-exfat
+kmod-usb-net-rtl8152
+kmod-usb-serial-ch341
+iw
+wireless-regdb
