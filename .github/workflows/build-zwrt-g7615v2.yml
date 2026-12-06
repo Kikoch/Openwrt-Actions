@@ -65,6 +65,14 @@ on:
         options:
           - "no"
           - "yes"
+      usb:
+        description: "xHCI 是否启用 (on=不写 KIKOCH-USB-OFF，用于实机验证 USB 修复 / off=沿用现状禁用两个控制器)"
+        required: false
+        default: "off"
+        type: choice
+        options:
+          - "off"
+          - "on"
       release:
         description: "是否创建 Release (yes/no)"
         required: false
@@ -254,37 +262,57 @@ jobs:
     #      用 uci-defaults 写 config led 段，等效 LuCI「系统 → LED 配置」。
     # ------------------------------------------------------------------
     - name: Apply board patches (USB off / drop LuCI wireless page / LED triggers)
+      env:
+        # 默认 off = 与 009a677 出货镜像一致（USB 不 probe）。
+        # on = 跳过 KIKOCH-USB-OFF，两个 xHCI 正常 probe，用于实机验证冷启修复。
+        USB_MODE: ${{ github.event.inputs.usb || 'off' }}
+        # wifi=mt76 时**必须保留** LuCI 标准无线页：那是 mac80211 路线唯一的无线 UI
+        # （vendor mtwifi 路线才有 luci-app-zte-mtwifi 的 "Wireless (MTK)" 页）。
+        WIFI_MODE: ${{ github.event.inputs.wifi || 'mtwifi' }}
       run: |
         set -eu
         cd openwrt
+        echo "USB_MODE=$USB_MODE"
 
-        # --- 1) USB 控制器关闭 ---
+        # --- 1) USB 控制器关闭（USB_MODE=on 时跳过，用于验证 USB 冷启修复）---
         DTS=target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615v2.dts
         test -f "$DTS"
-        if ! grep -q 'KIKOCH-USB-OFF' "$DTS"; then
-          {
-            printf '\n'
-            printf '/* KIKOCH-USB-OFF: G7615V2 的 USB PHY/上电时序未适配，xhci 在 root hub\n'
-            printf ' * 枚举阶段 AXI 挂死导致启动循环（2026-12-06 实机事故）。文件末尾覆盖，\n'
-            printf ' * 两个 xHCI 均不 probe。USB 根因确诊后删掉本段即可。\n'
-            printf ' */\n'
-            printf '&usb2 {\n\tstatus = "disabled";\n};\n\n'
-            printf '&usb3 {\n\tstatus = "disabled";\n};\n'
-          } >> "$DTS"
-          echo "[1] DTS: usb2/usb3 -> disabled"
+        if [ "${USB_MODE:-off}" = "on" ]; then
+          if grep -q 'KIKOCH-USB-OFF' "$DTS"; then
+            echo "[1] USB_MODE=on 但 DTS 已含 KIKOCH-USB-OFF -> FATAL"; exit 1
+          fi
+          echo "[1] USB_MODE=on: 跳过 USB-off 覆盖，usb2/usb3 保持上游 status=okay"
+        elif ! grep -q 'KIKOCH-USB-OFF' "$DTS"; then
+            {
+              printf '\n'
+              printf '/* KIKOCH-USB-OFF: G7615V2 的 USB PHY/上电时序未适配，xhci 在 root hub\n'
+              printf ' * 枚举阶段 AXI 挂死导致启动循环（2026-12-06 实机事故）。文件末尾覆盖，\n'
+              printf ' * 两个 xHCI 均不 probe。USB 根因确诊后删掉本段即可。\n'
+              printf ' */\n'
+              printf '&usb2 {\n\tstatus = "disabled";\n};\n\n'
+              printf '&usb3 {\n\tstatus = "disabled";\n};\n'
+            } >> "$DTS"
+            echo "[1] DTS: usb2/usb3 -> disabled"
         fi
 
-        # --- 2) 删 LuCI 标准「无线」页（保留 Interfaces/Routing/DHCP/DNS/Diagnostics）---
-        MJ=feeds/luci/modules/luci-mod-network/root/usr/share/luci/menu.d/luci-mod-network.json
-        VJ=feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
-        if [ -f "$MJ" ]; then
-          python3 -c "import json; p='$MJ'; m=json.load(open(p,encoding='utf-8')); k=[x for x in list(m) if x.startswith('admin/network/wireless')]; [m.pop(x,None) for x in k]; json.dump(m,open(p,'w',encoding='utf-8'),indent=chr(9),ensure_ascii=False); open(p,'a',encoding='utf-8').write('\n'); print('[2] menu.d removed:',k or '(key not found)')"
+        # --- 2) 删 LuCI 标准「无线」页（仅 mtwifi 路线；mt76 路线必须保留）---
+        # vendor mtwifi 的无线页是 luci-app-zte-mtwifi 的 "Wireless (MTK)"，
+        # luci-mod-network 的 mac80211 无线页对它是重复的，故 mtwifi 路线删掉；
+        # 反过来 mt76 路线**只有**这个标准页，删了就没有任何无线 UI。
+        if [ "${WIFI_MODE:-mtwifi}" = "mt76" ]; then
+          echo "[2] wifi=mt76: 保留 LuCI 标准无线页"
         else
-          echo "::warning::没找到 luci-mod-network 的 menu.json，跳过无线页移除"
-        fi
-        if [ -f "$VJ" ]; then
-          rm -f "$VJ"
-          echo "[2] deleted view: network/wireless.js"
+          MJ=feeds/luci/modules/luci-mod-network/root/usr/share/luci/menu.d/luci-mod-network.json
+          VJ=feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
+          if [ -f "$MJ" ]; then
+            python3 -c "import json; p='$MJ'; m=json.load(open(p,encoding='utf-8')); k=[x for x in list(m) if x.startswith('admin/network/wireless')]; [m.pop(x,None) for x in k]; json.dump(m,open(p,'w',encoding='utf-8'),indent=chr(9),ensure_ascii=False); open(p,'a',encoding='utf-8').write('\n'); print('[2] menu.d removed:',k or '(key not found)')"
+          else
+            echo "::warning::没找到 luci-mod-network 的 menu.json，跳过无线页移除"
+          fi
+          if [ -f "$VJ" ]; then
+            rm -f "$VJ"
+            echo "[2] deleted view: network/wireless.js"
+          fi
         fi
 
         # --- 3) 面板 LED：lan1-4 跟随链路，wlan 跟随 ra0 ---
@@ -348,6 +376,9 @@ jobs:
               'CONFIG_PACKAGE_kmod-mt7915e=y' \
               'CONFIG_PACKAGE_kmod-mt7916-firmware=y' \
               'CONFIG_PACKAGE_zte-mtwifi-support=y' \
+              'CONFIG_PACKAGE_wifi-scripts=y' \
+              'CONFIG_PACKAGE_iw=y' \
+              'CONFIG_PACKAGE_iwinfo=y' \
               '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi is not set' \
               '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
               '# CONFIG_PACKAGE_wpad-basic-wolfssl is not set' \
@@ -410,6 +441,16 @@ jobs:
         if [ "${WIFI:-mtwifi}" != "none" ]; then
           assert_y PACKAGE_wpad-openssl                     "wpad-openssl 未开 —— 驱动装上也开不出热点"
         fi
+        if [ "${WIFI:-mtwifi}" = "mt76" ]; then
+          # mac80211 路线的 /sbin/wifi + /etc/init.d/wifi + /lib/wifi/mac80211.sh 全在
+          # wifi-scripts 里；kmod-mt7915e 只带内核模块，不会把这些带进来。
+          # 少了它: 镜像里没有 wifi 命令、无线不会自动起来、LuCI 无线页也点了没反应。
+          assert_y PACKAGE_wifi-scripts                      "WiFi 配置脚本缺失 —— 没有 /sbin/wifi，无线起不来"
+          assert_y PACKAGE_kmod-mt7915e                      "mt76 驱动缺失"
+          assert_y PACKAGE_kmod-mt7916-firmware              "MT7916 firmware 缺失（mt7915e probe 会失败）"
+          assert_y PACKAGE_iw                                "iw 缺失 —— 无法用标准工具验证速率/重传"
+          assert_y PACKAGE_iwinfo                            "iwinfo 缺失 —— LuCI 无线页读不到信号"
+        fi
 
         # 标准 kmod-tun 与 kmod-npu-tun 互斥：前者走不到 ndo_xdp_xmit。
         # npu-tun 虽然 PROVIDES:=kmod-tun，但两份都开会让实际加载的驱动不确定。
@@ -432,7 +473,7 @@ jobs:
         fi
         [ "$FAILAT" -eq 0 ] || exit 1
         echo "=== 配置断言全部通过 ==="
-        grep -E 'CONFIG_TARGET_zte|CONFIG_PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|kmod-mt7915e|kmod-zte-mt7916-mtwifi|zte-mtwifi-support)' .config | sort
+        grep -E 'CONFIG_TARGET_zte|CONFIG_(PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|kmod-mt7915e|kmod-mt7916-firmware|kmod-mt76|kmod-mac80211|kmod-cfg80211|kmod-zte-mt7916-mtwifi|zte-mtwifi-support|wifi-scripts|iw|iwinfo|wpad|hostapd)|WIFI_SCRIPTS)' .config | sort
 
     - name: Download package
       id: package
