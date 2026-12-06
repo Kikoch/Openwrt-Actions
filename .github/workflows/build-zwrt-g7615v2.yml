@@ -376,6 +376,9 @@ jobs:
               'CONFIG_PACKAGE_kmod-mt7915e=y' \
               'CONFIG_PACKAGE_kmod-mt7916-firmware=y' \
               'CONFIG_PACKAGE_zte-mtwifi-support=y' \
+              'CONFIG_PACKAGE_wifi-scripts=y' \
+              'CONFIG_PACKAGE_iw=y' \
+              'CONFIG_PACKAGE_iwinfo=y' \
               '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi is not set' \
               '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
               '# CONFIG_PACKAGE_wpad-basic-wolfssl is not set' \
@@ -438,6 +441,16 @@ jobs:
         if [ "${WIFI:-mtwifi}" != "none" ]; then
           assert_y PACKAGE_wpad-openssl                     "wpad-openssl 未开 —— 驱动装上也开不出热点"
         fi
+        if [ "${WIFI:-mtwifi}" = "mt76" ]; then
+          # mac80211 路线的 /sbin/wifi + /etc/init.d/wifi + /lib/wifi/mac80211.sh 全在
+          # wifi-scripts 里；kmod-mt7915e 只带内核模块，不会把这些带进来。
+          # 少了它: 镜像里没有 wifi 命令、无线不会自动起来、LuCI 无线页也点了没反应。
+          assert_y PACKAGE_wifi-scripts                      "WiFi 配置脚本缺失 —— 没有 /sbin/wifi，无线起不来"
+          assert_y PACKAGE_kmod-mt7915e                      "mt76 驱动缺失"
+          assert_y PACKAGE_kmod-mt7916-firmware              "MT7916 firmware 缺失（mt7915e probe 会失败）"
+          assert_y PACKAGE_iw                                "iw 缺失 —— 无法用标准工具验证速率/重传"
+          assert_y PACKAGE_iwinfo                            "iwinfo 缺失 —— LuCI 无线页读不到信号"
+        fi
 
         # 标准 kmod-tun 与 kmod-npu-tun 互斥：前者走不到 ndo_xdp_xmit。
         # npu-tun 虽然 PROVIDES:=kmod-tun，但两份都开会让实际加载的驱动不确定。
@@ -460,7 +473,7 @@ jobs:
         fi
         [ "$FAILAT" -eq 0 ] || exit 1
         echo "=== 配置断言全部通过 ==="
-        grep -E 'CONFIG_TARGET_zte|CONFIG_PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|kmod-mt7915e|kmod-zte-mt7916-mtwifi|zte-mtwifi-support)' .config | sort
+        grep -E 'CONFIG_TARGET_zte|CONFIG_(PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|kmod-mt7915e|kmod-mt7916-firmware|kmod-mt76|kmod-mac80211|kmod-cfg80211|kmod-zte-mt7916-mtwifi|zte-mtwifi-support|wifi-scripts|iw|iwinfo|wpad|hostapd)|WIFI_SCRIPTS)' .config | sort
 
     - name: Download package
       id: package
