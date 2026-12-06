@@ -266,6 +266,9 @@ jobs:
         # 默认 off = 与 009a677 出货镜像一致（USB 不 probe）。
         # on = 跳过 KIKOCH-USB-OFF，两个 xHCI 正常 probe，用于实机验证冷启修复。
         USB_MODE: ${{ github.event.inputs.usb || 'off' }}
+        # wifi=mt76 时**必须保留** LuCI 标准无线页：那是 mac80211 路线唯一的无线 UI
+        # （vendor mtwifi 路线才有 luci-app-zte-mtwifi 的 "Wireless (MTK)" 页）。
+        WIFI_MODE: ${{ github.event.inputs.wifi || 'mtwifi' }}
       run: |
         set -eu
         cd openwrt
@@ -292,17 +295,24 @@ jobs:
             echo "[1] DTS: usb2/usb3 -> disabled"
         fi
 
-        # --- 2) 删 LuCI 标准「无线」页（保留 Interfaces/Routing/DHCP/DNS/Diagnostics）---
-        MJ=feeds/luci/modules/luci-mod-network/root/usr/share/luci/menu.d/luci-mod-network.json
-        VJ=feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
-        if [ -f "$MJ" ]; then
-          python3 -c "import json; p='$MJ'; m=json.load(open(p,encoding='utf-8')); k=[x for x in list(m) if x.startswith('admin/network/wireless')]; [m.pop(x,None) for x in k]; json.dump(m,open(p,'w',encoding='utf-8'),indent=chr(9),ensure_ascii=False); open(p,'a',encoding='utf-8').write('\n'); print('[2] menu.d removed:',k or '(key not found)')"
+        # --- 2) 删 LuCI 标准「无线」页（仅 mtwifi 路线；mt76 路线必须保留）---
+        # vendor mtwifi 的无线页是 luci-app-zte-mtwifi 的 "Wireless (MTK)"，
+        # luci-mod-network 的 mac80211 无线页对它是重复的，故 mtwifi 路线删掉；
+        # 反过来 mt76 路线**只有**这个标准页，删了就没有任何无线 UI。
+        if [ "${WIFI_MODE:-mtwifi}" = "mt76" ]; then
+          echo "[2] wifi=mt76: 保留 LuCI 标准无线页"
         else
-          echo "::warning::没找到 luci-mod-network 的 menu.json，跳过无线页移除"
-        fi
-        if [ -f "$VJ" ]; then
-          rm -f "$VJ"
-          echo "[2] deleted view: network/wireless.js"
+          MJ=feeds/luci/modules/luci-mod-network/root/usr/share/luci/menu.d/luci-mod-network.json
+          VJ=feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
+          if [ -f "$MJ" ]; then
+            python3 -c "import json; p='$MJ'; m=json.load(open(p,encoding='utf-8')); k=[x for x in list(m) if x.startswith('admin/network/wireless')]; [m.pop(x,None) for x in k]; json.dump(m,open(p,'w',encoding='utf-8'),indent=chr(9),ensure_ascii=False); open(p,'a',encoding='utf-8').write('\n'); print('[2] menu.d removed:',k or '(key not found)')"
+          else
+            echo "::warning::没找到 luci-mod-network 的 menu.json，跳过无线页移除"
+          fi
+          if [ -f "$VJ" ]; then
+            rm -f "$VJ"
+            echo "[2] deleted view: network/wireless.js"
+          fi
         fi
 
         # --- 3) 面板 LED：lan1-4 跟随链路，wlan 跟随 ra0 ---
