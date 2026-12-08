@@ -36,11 +36,15 @@ on:
 permissions:
   contents: write
   actions: write
-  # 2026-12-08 修复: GITHUB_TOKEN 默认不含 workflows 权限,
-  # "Bump pin and commit" 里对 .github/workflows/*.yml 的 push 被远端拒绝
-  # ("refusing to allow a GitHub App to create or update workflow ... without
-  #  workflows permission"), 导致 12-06 起每次自动 bump 都失败。
-  workflows: write
+  # ⚠️ 2026-12-08 纠错: GITHUB_TOKEN 的 permissions 块不存在 workflows scope
+  # (actionlint: unknown permission scope "workflows")——GitHub 禁止 token 自举
+  # workflow 文件写权限。12-07 曾加 workflows: write 想修 "Bump pin and commit"
+  # push 被拒, 结果整个 workflow 文件被判无效 (每次 push 都记一个 jobs=[] 的
+  # failure run, schedule 也停了), 必须撤掉。
+  # 看门狗真正修复方案 = 不再 push workflow 文件, 改用 repository variable
+  # 存 REPO_REF + workflow_dispatch 触发 (详见 build 线待办, 待 NPU 构建结束后实施)。
+  # 当前为过渡态: 文件合法, "Bump pin and commit" 仍会因 token 无法 push
+  # .github/workflows/*.yml 而失败 (回到 12-06 前的行为, 有日志可查)。
 
 concurrency:
   group: ponwrt-autobuild
