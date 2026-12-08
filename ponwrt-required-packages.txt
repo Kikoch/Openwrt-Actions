@@ -59,3 +59,7 @@ ddns-scripts-dnspod
 luci-proto-wireguard
 wireguard-tools
 luci-theme-bootstrap
+
+# 2026-12-08 新增: NPU 观测插件 (Enceka/luci-app-airoha-npu, 见 extra.config 注释)
+#   airoha-npu 无独立 i18n 包 (po 在包体内走 luci-i18n-zh-cn 公共机制) -> 只列本体
+luci-app-airoha-npu

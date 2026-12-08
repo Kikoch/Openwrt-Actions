@@ -63,7 +63,7 @@ make defconfig
 # 一条硬断言 (ppp 那三个包就是教训) —— 关没关掉看注解即可。
 # 2026-10-06 追加: WiFi 全家桶 / 冗余 PHY / hwmon / i2c-core 同样只观测,
 #   因为 feeds 里的 luci-app-* 有可能 DEPENDS wpad 把它们 select 回来。
-SYMS="$(grep -aE 'shellsync|kmod-macvlan|luci-app-iptv|iptv-zh-cn|adblock|kmod-mppe|ovpn-backports|libi2c|i2c-tools|i2c-core|hwmon-core|mt76|mt791|cfg80211|mac80211|PACKAGE_wpad|PACKAGE_hostapd|wireless-regdb|wifi-scripts|nl80211|PACKAGE_iw=|zn515|phy-realtek|phy-maxlinear|rtl826x|KERNEL_DEBUG|CCACHE|CONFIG_DEVEL|COLLECT_KERNEL_DEBUG|luci-theme|luci-i18n-ddns|luci-proto-wireguard|PACKAGE_zram|PACKAGE_kmod-zram|udptunnel|PACKAGE_luci-compat|nft-tproxy|inet-diag' .config | sort -u || true)"
+SYMS="$(grep -aE 'shellsync|kmod-macvlan|luci-app-iptv|iptv-zh-cn|adblock|kmod-mppe|ovpn-backports|libi2c|i2c-tools|i2c-core|hwmon-core|mt76|mt791|cfg80211|mac80211|PACKAGE_wpad|PACKAGE_hostapd|wireless-regdb|wifi-scripts|nl80211|PACKAGE_iw=|zn515|phy-realtek|phy-maxlinear|rtl826x|KERNEL_DEBUG|CCACHE|CONFIG_DEVEL|COLLECT_KERNEL_DEBUG|luci-theme|luci-i18n-ddns|luci-proto-wireguard|PACKAGE_zram|PACKAGE_kmod-zram|udptunnel|PACKAGE_luci-compat|nft-tproxy|inet-diag|airoha-npu|BUSYBOX_CONFIG_DEVMEM' .config | sort -u || true)"
 echo "::warning::$(esc "defconfig 之后的相关符号实况:${NL}${SYMS}")"
 
 # 早失败: MULTI_PROFILE 若还开着, 后面会白编两个多小时, 而且编译步骤
@@ -126,7 +126,8 @@ for pkg in luci-app-openclash luci-app-iptv luci-i18n-iptv-zh-cn \
            luci-proto-wireguard wireguard-tools kmod-wireguard \
            kmod-udptunnel4 kmod-udptunnel6 \
            e2fsprogs blkid fdisk \
-           luci-theme-bootstrap ; do
+           luci-theme-bootstrap \
+           luci-app-airoha-npu ; do
   if ! grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then
     echo "FATAL: ${pkg} 在 defconfig 之后不是 =y —— 大概率是 feeds 里没这个包"
     echo "       luci pin 落在 ed0441b1(2026-10-02 merge) 之前的话, openclash 等"
@@ -135,7 +136,7 @@ for pkg in luci-app-openclash luci-app-iptv luci-i18n-iptv-zh-cn \
     exit 1
   fi
 done
-echo "=== 指定包含的包全部命中: openclash / iptv(+zh-cn) / ddns(+zh-cn) / wireguard / U盘ext4工具链 / bootstrap ==="
+echo "=== 指定包含的包全部命中: openclash / iptv(+zh-cn) / ddns(+zh-cn) / wireguard / U盘ext4工具链 / bootstrap / airoha-npu ==="
 
 # 强校验: 主题只剩 bootstrap (2026-10-08 需求)。
 #   =m 也算命中 —— m 照样编译, 只是不进镜像; 需求是"移除其余主题文件"。

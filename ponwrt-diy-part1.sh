@@ -49,6 +49,33 @@ done
 echo "=== ponwrt-diy-part1: 缓存卫生完成 ==="
 
 # ---------------------------------------------------------------
+# 注册 NPU 观测插件 feed (2026-12-08, 12-07 分析遗留待办落地)
+#
+# 包: Enceka/luci-app-airoha-npu (v1.4.0, Airoha SoC 状态观测)
+# 选择理由 (详见 ob [[2026-12-07 Enceka 两个仓库对 16.1 的优劣分析]] §4.2):
+#   MD 纯有线板无 npu@/reserved-memory 节点 -> NPU 项恒空(硬件拓扑, 非 bug);
+#   引入价值在诊断: PSE 队列水位/丢包偏移、QDMA0 WRED、PPE 流表、终端下钻。
+# 依赖: CONFIG_BUSYBOX_CONFIG_DEVMEM=y (已加进 ponwrt-extra.config)。
+# 位置必须在这里 (diy-part1, feeds update 之前): src-git 行要赶在
+#   `./scripts/feeds update -a` 读 feeds.conf.default 之前落盘。
+# 固定 commit 6bfd387 (12-08 含 wired-only 适配 + 802.1Q VLAN 流路径修复)。
+# 幂等: 已存在同名 feed 行则跳过 (手动重跑不重复追加)。
+# ---------------------------------------------------------------
+NPU_FEED="src-git aironpu https://github.com/Enceka/luci-app-airoha-npu.git^6bfd3877bae156ce6376cedf307259eccd1693b2"
+if ! grep -q '^src-git aironpu ' feeds.conf.default 2>/dev/null; then
+  echo "$NPU_FEED" >> feeds.conf.default
+  echo "=== 已注册 NPU 观测插件 feed: Enceka/luci-app-airoha-npu@6bfd387 ==="
+else
+  echo "=== NPU feed 已存在, 跳过追加 ==="
+fi
+# 语法预检: feeds.conf.default 不允许"只有 # 的行"(scripts/feeds exit 25)。
+grep -nE '^#[[:space:]]*$' feeds.conf.default && {
+  echo "FATAL: feeds.conf.default 含只有 # 的行 (diy-part1 追加后引入?), 见 workflow Load feeds 步骤"
+  exit 1
+} || true
+
+
+# ---------------------------------------------------------------
 # 947 SRAM 拥塞剖面 (2026-11-04 引入, 上游 pbs05/ponwrt PR #64)
 #
 # 症状: XG-040G-MD 的 lan2/lan3 互联网方向吞吐被卡在 ~300-500 Mbps,
