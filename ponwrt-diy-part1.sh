@@ -56,17 +56,51 @@ echo "=== ponwrt-diy-part1: 缓存卫生完成 ==="
 #   MD 纯有线板无 npu@/reserved-memory 节点 -> NPU 项恒空(硬件拓扑, 非 bug);
 #   引入价值在诊断: PSE 队列水位/丢包偏移、QDMA0 WRED、PPE 流表、终端下钻。
 # 依赖: CONFIG_BUSYBOX_CONFIG_DEVMEM=y (已加进 ponwrt-extra.config)。
-# 位置必须在这里 (diy-part1, feeds update 之前): src-git 行要赶在
-#   `./scripts/feeds update -a` 读 feeds.conf.default 之前落盘。
+#
+# ⚠️ 结构要求: 必须 src-link + 本地 clone + **子目录化**, 不能用 src-git:
+#   feeds 工具的 scan.mk 按文本 grep 'call BuildPackage' 登记包 —— luci 系
+#   Makefile 尾部那行 "# call BuildPackage" 注释正是靠 grep 命中被登记的
+#   (官方 luci feed 全部如此, 不能删)。但该仓库 Makefile 在 feed 根目录:
+#   grep 命中后, sed 先剥 "feeds/aironpu/" 前缀, 再剥 "#/Makefile:..." 时
+#   只剩 "Makefile:# call..." 无斜杠可匹配 -> 垃圾行残留进 FILELIST,
+#   随后 xargs 按空白拆分把它当文件名, index 生成失败 ->
+#   "Ignoring feed 'aironpu' - index missing" (run 48062515588 实测)。
+#   修法: clone 到 openwrt 外(../aironpu), 再把仓库内容整体移入
+#   luci-app-airoha-npu/ 子目录 —— 与官方 luci feed 包结构一致, scan 归约
+#   正常输出 luci-app-airoha-npu (本地已用 ln -s + scan.mk 同款管道验证)。
+# 位置必须在这里 (diy-part1, feeds update 之前): src-link 行要赶在
+#   `./scripts/feeds update -a` 读 feeds.conf.default 之前落盘, 且目录
+#   已经存在 (src-link 不做拉取, 只 ln -s)。
 # 固定 commit 6bfd387 (12-08 含 wired-only 适配 + 802.1Q VLAN 流路径修复)。
 # 幂等: 已存在同名 feed 行则跳过 (手动重跑不重复追加)。
 # ---------------------------------------------------------------
-NPU_FEED="src-git aironpu https://github.com/Enceka/luci-app-airoha-npu.git^6bfd3877bae156ce6376cedf307259eccd1693b2"
-if ! grep -q '^src-git aironpu ' feeds.conf.default 2>/dev/null; then
-  echo "$NPU_FEED" >> feeds.conf.default
-  echo "=== 已注册 NPU 观测插件 feed: Enceka/luci-app-airoha-npu@6bfd387 ==="
+NPU_SRC_DIR="$PWD/../aironpu"
+if ! grep -q '^src-link aironpu ' feeds.conf.default 2>/dev/null; then
+  if [ ! -d "$NPU_SRC_DIR/.git" ]; then
+    echo "=== 克隆 NPU 观测插件: Enceka/luci-app-airoha-npu@6bfd387 ==="
+    git clone -q https://github.com/Enceka/luci-app-airoha-npu.git "$NPU_SRC_DIR"
+    # 显式抓取并 checkout 目标 commit (depth=1 克隆默认只有 HEAD):
+    # 即使上游 main 已前进, 也只编 pin 的 6bfd387。
+    git -C "$NPU_SRC_DIR" fetch -q --depth 1 origin 6bfd3877bae156ce6376cedf307259eccd1693b2 \
+      && git -C "$NPU_SRC_DIR" checkout -q 6bfd3877bae156ce6376cedf307259eccd1693b2
+  fi
+  # 子目录化 (见上方 ⚠️): 仓库根 Makefile 会踩 scan.mk 归约缺陷, 移入
+  # luci-app-airoha-npu/ 子目录后按官方 luci feed 结构正常登记。幂等:
+  # clone 后首次执行移动, 重跑时子目录已存在则跳过。
+  if [ ! -d "$NPU_SRC_DIR/luci-app-airoha-npu" ]; then
+    mkdir -p "$NPU_SRC_DIR/luci-app-airoha-npu"
+    # 不移动 .git (保持 src 根部的仓库元数据独立)
+    find "$NPU_SRC_DIR" -maxdepth 1 -mindepth 1 ! -name '.git' ! -name 'luci-app-airoha-npu' \
+      -exec mv {} "$NPU_SRC_DIR/luci-app-airoha-npu/" \;
+    echo "=== 已将 aironpu 仓库内容移入 luci-app-airoha-npu/ (scan 归约兼容) ==="
+  fi
+  # src-link 的 init 是 `ln -s 源 目标`, 且 update 时若 relocation 变会
+  # rm -rf 重建 —— 源目录必须在 feeds/ 之外 (这里是 openwrt/../aironpu),
+  # 否则 rm -rf 会自删。
+  echo "src-link aironpu $NPU_SRC_DIR" >> feeds.conf.default
+  echo "=== 已注册 NPU 观测插件 feed: src-link aironpu @6bfd387 ==="
 else
-  echo "=== NPU feed 已存在, 跳过追加 ==="
+  echo "=== NPU feed 已存在, 跳过注册 ==="
 fi
 # 语法预检: feeds.conf.default 不允许"只有 # 的行"(scripts/feeds exit 25)。
 grep -nE '^#[[:space:]]*$' feeds.conf.default && {
