@@ -22,20 +22,15 @@ luci-app-zte-sqm
 kmod-zram
 zram-swap
 
-# Wi-Fi 方式 B (厂商 mtwifi, 9c7a706 起 r5 bring-up + LuCI)
-# cf4a63fcd8 下 zte-mtwifi-support 仅 r4 (caldata only)，ra0/rax0 无法 bring-up
-# (ZWRT issue #53)。9c7a706 的 2ba99e3 升 r5：加 zte-mtwifi-dat (UCI→DBDC .dat)
-# + mtwifi.sh + luci-app-zte-mtwifi。issue#53 已在 G7615V2 实机验证双 RC link up
-# + ra0 AP 起网 + WOE armed。
-# kmod-zte-mt7916-mtwifi 的 FILES 含 in-tree cfg80211.ko + mt_wifi.ko；
-# 不要再列 kmod-cfg80211 / kmod-mac80211 —— 9c7a706 的 05978f5 虽已修 backports
-# 在 7.3 的编译(见 mt76 路线)，但 mtwifi 路线仍靠 in-tree cfg80211，列了会冲突。
-# wpad-openssl 是 AP /hostapd 本体, 缺了驱动装上也开不出热点, 必须一起校验。
-# luci-app-zte-mtwifi 是 r5 配套 LuCI(网络→无线 MTK)，缺了无法 GUI 配 SSID/加密。
-kmod-zte-mt7916-mtwifi
-zte-mtwifi-support
+# Wi-Fi 原生 mt76 (上游 2026-12-10 起 G7615V2 正式方案)
+# 0307fd3d 把 V2 profile 切 mac80211/mt76，bc411d59 退役 mtwifi 整包；
+# caldata 由 zte-wlan-caldata 从 "wlan" 分区提取 4 KiB（旧 zte-mtwifi-support
+# 提 192 KiB）。wpad-openssl 是 hostapd 本体，缺了开不出热点。
+# workflow 的 mt76 分支会把这一段动态换成下面四行，这里写新基线保持一致。
+kmod-mt7915e
+kmod-mt7916-firmware
+zte-wlan-caldata
 wpad-openssl
-luci-app-zte-mtwifi
 
 # 代理: Prism (Mihomo 内核 + NPU TUN 直通, 本线方案)
 # 不列 mihomo —— 核心二进制由 Prism 运行时从 GitHub 拉, 不在固件 manifest 里。
