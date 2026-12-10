@@ -6,6 +6,10 @@
 #      （Airoha EN7581）。两边的 PON 驱动、包名、内核版本全不同，混用必炸。
 #   2. ZWRT 仓库**没有** configs/<target>.config 基线，所以 zwrt-g7615v2-extra.config
 #      是唯一的 .config 起点，不是"追加补丁"。target 三件套必须在里面。
+#   2b. 2026-12-10 起上游把 G7615V2 正式切到原生 mac80211/mt76 并退役 mtwifi 整包
+#      （0307fd3d / bc411d59），caldata 改由 zte-wlan-caldata 从 "wlan" 提取 4 KiB。
+#      因此本线不再删 LuCI 标准「无线」页 —— 那是给 mtwifi 路线擦屁股的遗留补丁，
+#      留着只会让 mt76 固件没有无线配置界面（12-09 用户实测反馈）。
 #   3. ZWRT 的 feeds.conf.default 已用 ^<sha> 把 4 个 feed 钉死，**不要**再加
 #      本仓的 feeds 覆盖文件 —— 那等于制造第二份真相，且与上游 pin 打架。
 #   4. zram 是本线的**诉求**，必须存在。040 线的 FORBID_PKGS 里明确禁止
@@ -16,15 +20,12 @@
 #      没有 luci-app-nikki，硬引要破坏 ^sha 钉死；Prism 才是唯一把 mihomo
 #      数据面和 ZX279133 NPU 流表生命周期绑在一起的实现。标准 kmod-tun
 #      必须禁掉，否则 TUN 走不到 ndo_xdp_xmit，硬件加速白买。
-#   6. Wi-Fi 默认走 mtwifi（方式 B）。cf4a63fcd8 下 mt76（kmod-mt7915e）会拉入
-#      kmod-cfg80211 → backports-6.18.55，而 ZWRT 内核是 7.3，
-#      wireless_nlevent_flush() 签名已变，必然编译失败（见 ZWRT issue #44）。
-#      上游 3e0250767b 已把 in-tree cfg80211.ko 打进 kmod-zte-mt7916-mtwifi 并
-#      CONFLICTS kmod-cfg80211，是 mtwifi 唯一能编译的路径。
-#      ⚠ 2026-12-06 升级到 da1043e（上游 M1~M6 批次）。05978f5 已修 backports-6.18.55
-#      在 7.3 的 5 处 API，mt76 路线可编译；96e3785 修 MT7916 DBDC 5G init（issue #81）。
-#      交付仍走 mtwifi：issue #53 实机验证双 RC link up + ra0 AP；2ba99e3 r5 + luci-app-
-#      zte-mtwifi；96e3785 又补 DBDC 5G init / WEXT info / netifd handler EOF spin。
+#   6. Wi-Fi 走原生 mt76（方式 A）为默认。历史：cf4a63fcd8 下 mt76 拉入 backports
+#      6.18.55 在内核 7.3 编不过（issue #44），所以老流程默认 mtwifi。上游 05978f5
+#      已修 5 处 API，96e3785 修 MT7916 DBDC 5G init；2026-12-10 上游 0307fd3d 把
+#      G7615V2 正式切原生 mt76、bc411d59 退役 mtwifi 整包 ⇒ mtwifi 在新 master 上
+#      已不可选。board.mk 的 DEVICE_PACKAGES 自带 kmod-mt7915e / -firmware /
+#      wpad-openssl / zte-wlan-caldata，本线显式钉一次防 defconfig 收敛。
 #
 # 设备侧已实测（2026-12-04）:
 #   - 原厂固件 P1N31 / Linux 5.4.196 / mem=512M / root=/dev/mtdblock13(rootfs2)
@@ -49,9 +50,9 @@ on:
         required: false
         default: ""
       wifi:
-        description: "Wi-Fi 驱动 (mtwifi=厂商驱动，issue#53 已验证点亮 / mt76=backports，05978f5 已修 7.3 兼容，可回归 / none=不带)"
+        description: "Wi-Fi 驱动 (mt76=上游 2026-12-10 起 G7615V2 原生方案，默认 / none=不带；mtwifi 整包已退役不可选)"
         required: false
-        default: "mtwifi"
+        default: "mt76"
         type: choice
         options:
           - "mtwifi"
@@ -107,7 +108,10 @@ env:
   # msleep(100)->(500)。2026-12-09 起下方 "Apply board patches" 不再关闭 USB：
   # 上游 230-usb-xhci-zx279133.patch 的冷启序列已修复 12-06 实机挂死，
   # usb2/usb3 按上游 DTS 保持打开（USB on）。
-  REPO_REF: 009a677a43c6cfc2d8ee17c83eac47b119a0b422
+  # 2026-12-10 新基线（20 提交，含 733/734 lan1 四处根因修复 + 45e64f23 PON
+  # quiesce 回退[防 sysupgrade 挂死] + 原生 mt76 转正/master 版 728/730/DTS）。
+  # 产物以 dispatch 传入的 source_ref 为准；此值只作 repository_dispatch 的默认。
+  REPO_REF: 45e64f23e44a0aec401ad7a6ed1a834fd0f40ee8
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -247,14 +251,14 @@ jobs:
     #      保护段，两个 xHCI 按上游 DTS 正常 probe（&usb2=okay，&usb3 由
     #      zx279133-xgpon-onu.dtsi 打开）。详见库内
     #      《2026-12-06 G7615V2 USB xHCI 挂死根因与 TTL 救回》。
-    #   2) LuCI 标准「无线」页：本机射频是 vendor mtwifi（/etc/config/wireless 里
-    #      type='mtwifi'），luci-mod-network 的 mac80211 无线页对本机无意义，与
-    #      luci-app-zte-mtwifi 的 "Wireless (MTK)" 重复 → 移菜单项 + 删视图。
+    #   2) LuCI 标准「无线」页：2026-12-10 上游 G7615V2 已切原生 mt76，旧版
+    #      无条件删无线页的补丁是 mtwifi 时代的遗留，12-09 实机导致「Wi-Fi 界面
+    #      消失」。本轮不再删，保留 mac80211 无线页供 mt76 配置。
     #   3) 面板 LED：G7615V2 没有 board.d/01_leds 分支，lan1-4 灯不跟随链路
     #      （2026-12-06 实机：lan1/lan4 link up 但 4 个 lan 灯 brightness 全 0）。
     #      用 uci-defaults 写 config led 段，等效 LuCI「系统 → LED 配置」。
     # ------------------------------------------------------------------
-    - name: Apply board patches (drop LuCI wireless page / LED triggers)
+    - name: Apply board patches (keep LuCI wireless page / LED triggers)
       run: |
         set -eu
         cd openwrt
@@ -270,17 +274,18 @@ jobs:
         fi
         echo "[1] DTS: usb2/usb3 left at upstream status (USB on)"
 
-        # --- 2) 删 LuCI 标准「无线」页（保留 Interfaces/Routing/DHCP/DNS/Diagnostics）---
+        # --- 2) 保留 LuCI 标准「无线」页（mt76 原生方案需要它配 SSID/加密）---
+        # 2026-12-09 及之前这里曾无条件删 admin/network/wireless* 菜单与
+        # network/wireless.js，导致 mt76 固件也没有无线界面。上游 12-10 把 V2
+        # 正式切 mt76 后该补丁彻底过时，删除并改为断言，防止它再被加回来。
         MJ=feeds/luci/modules/luci-mod-network/root/usr/share/luci/menu.d/luci-mod-network.json
         VJ=feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
-        if [ -f "$MJ" ]; then
-          python3 -c "import json; p='$MJ'; m=json.load(open(p,encoding='utf-8')); k=[x for x in list(m) if x.startswith('admin/network/wireless')]; [m.pop(x,None) for x in k]; json.dump(m,open(p,'w',encoding='utf-8'),indent=chr(9),ensure_ascii=False); open(p,'a',encoding='utf-8').write('\n'); print('[2] menu.d removed:',k or '(key not found)')"
+        test -f "$MJ" || { echo "ERROR: luci-mod-network menu.json 缺失" >&2; exit 1; }
+        test -f "$VJ" || { echo "ERROR: network/wireless.js 缺失，mt76 将无无线配置界面" >&2; exit 1; }
+        if grep -q 'admin/network/wireless' "$MJ"; then
+          echo "[2] LuCI wireless menu: kept"
         else
-          echo "::warning::没找到 luci-mod-network 的 menu.json，跳过无线页移除"
-        fi
-        if [ -f "$VJ" ]; then
-          rm -f "$VJ"
-          echo "[2] deleted view: network/wireless.js"
+          echo "::warning::menu.json 里没有 admin/network/wireless，上游 luci 可能改了结构"
         fi
 
         # --- 3) 面板 LED：lan1-4 跟随链路，wlan 跟随 ra0 ---
@@ -315,9 +320,9 @@ jobs:
       shell: bash
       env:
         # push / repository_dispatch 触发时 inputs 全为空（null），
-        # 用 `|| 'mtwifi'` 兜底；写成 `inputs.wifi == '' && ...` 在 null 上不成立，
+        # 用 `|| 'mt76'` 兜底；写成 `inputs.wifi == '' && ...` 在 null 上不成立，
         # 会漏到 case 的 *) 分支直接 FATAL。
-        WIFI: ${{ github.event.inputs.wifi || 'mtwifi' }}
+        WIFI: ${{ github.event.inputs.wifi || 'mt76' }}
       run: |
         cd openwrt
         cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
@@ -332,18 +337,19 @@ jobs:
         # 编译 53 分钟全通过、manifest 里没有 wpad-openssl, 最后死在产物校验。
         # 现在改成"extra.config 唯一来源 + assert_y 兜底", 既不会漏, 也不会在
         # .config 里写两遍（同值覆盖无害, 但手维护的两份清单容易再踩）。
-        grep -vE 'CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi)' \
+        grep -vE 'CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|zte-wlan-caldata|kmod-zte-mt7916-mtwifi|luci-app-zte-mtwifi|luci-i18n-zte-mtwifi-zh-cn)' \
           .config > .config.wifi && mv .config.wifi .config
         # 注意: 这里不能用 heredoc 追加 —— run 是 YAML 块标量，heredoc 正文
         # 顶到第 1 列会把块标量提前截断，整份 workflow 变成非法 YAML。
         # 统一用 printf，所有行保持在块缩进之内。
         case "$WIFI" in
           mt76)
-            echo "::warning::Wi-Fi 方式 A (mt76)：9c7a706 已含 05978f5（backports-6.18.55 适配 7.3），可编译。但 issue#53 实测验证的是 vendor mtwifi 路线，mt76 仅作回归对比，勿出货。"
+            echo "Wi-Fi: 原生 mt76（上游 2026-12-10 起 G7615V2 默认方案，caldata 由 zte-wlan-caldata 提取）"
+            echo "::warning::master 已切原生 mt76 且退役 mtwifi；若构建失败先查 zte-wlan-caldata 包是否随 board.mk DEVICE_PACKAGES 带入"
             printf '%s\n' \
               'CONFIG_PACKAGE_kmod-mt7915e=y' \
               'CONFIG_PACKAGE_kmod-mt7916-firmware=y' \
-              'CONFIG_PACKAGE_zte-mtwifi-support=y' \
+              'CONFIG_PACKAGE_zte-wlan-caldata=y' \
               '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi is not set' \
               '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
               '# CONFIG_PACKAGE_wpad-basic-wolfssl is not set' \
@@ -351,18 +357,8 @@ jobs:
               '# CONFIG_PACKAGE_wpad-wolfssl is not set' >> .config
             ;;
           mtwifi)
-            echo "Wi-Fi: 方式 B MTK 闭源 mtwifi（r5 bring-up + LuCI，issue#53 验证点亮）"
-            printf '%s\n' \
-              'CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' \
-              'CONFIG_PACKAGE_zte-mtwifi-support=y' \
-              'CONFIG_PACKAGE_luci-app-zte-mtwifi=y' \
-              'CONFIG_PACKAGE_luci-i18n-zte-mtwifi-zh-cn=y' \
-              '# CONFIG_PACKAGE_kmod-mt7915e is not set' \
-              '# CONFIG_PACKAGE_kmod-mt7916-firmware is not set' \
-              '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \
-              '# CONFIG_PACKAGE_wpad-basic-wolfssl is not set' \
-              '# CONFIG_PACKAGE_wpad-mbedtls is not set' \
-              '# CONFIG_PACKAGE_wpad-wolfssl is not set' >> .config
+            echo "FATAL: mtwifi 整包已在上游 12-10 退役（bc411d59），新 master 上不可选；请用 wifi=mt76" >&2
+            exit 1
             ;;
           none)
             echo "Wi-Fi: 不带（仅验证平台；本机将失去无线）"
@@ -370,7 +366,7 @@ jobs:
               '# CONFIG_PACKAGE_kmod-mt7915e is not set' \
               '# CONFIG_PACKAGE_kmod-mt7916-firmware is not set' \
               '# CONFIG_PACKAGE_wpad-openssl is not set' \
-              '# CONFIG_PACKAGE_zte-mtwifi-support is not set' \
+              '# CONFIG_PACKAGE_zte-wlan-caldata is not set' \
               '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi is not set' >> .config
             ;;
           *)
@@ -530,26 +526,24 @@ jobs:
         # kmod-tun 常驻禁用：标准 tun.ko 与 kmod-npu-tun 互斥，进产物就说明
         # Prism 的 TUN 数据面退化成软转发。共用脚本用 "^pkg " 行首精确匹配，
         # 不会误伤 kmod-npu-tun。
-        FORBID_PKGS: ${{ env.WIFI_CHOICE == 'mt76' && 'kmod-zte-mt7916-mtwifi kmod-tun' || (env.WIFI_CHOICE == 'mtwifi' && 'kmod-mt7915e kmod-mt7916-firmware kmod-tun' || 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi kmod-tun') }}
+        FORBID_PKGS: ${{ env.WIFI_CHOICE == 'mt76' && 'kmod-zte-mt7916-mtwifi zte-mtwifi-support luci-app-zte-mtwifi kmod-tun' || 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi kmod-tun' }}
         SOURCE_URL: ${{ env.REPO_URL }}
         SOURCE_REF: ${{ env.SOURCE_REF }}
       run: |
         # 生成生效版必需包清单
-        WIFI="${WIFI_CHOICE:-mtwifi}"
+        WIFI="${WIFI_CHOICE:-mt76}"
         case "$WIFI" in
           mt76)   : > /tmp/req-keep.txt ;;
-          mtwifi) printf '%s\n' kmod-zte-mt7916-mtwifi > /tmp/req-keep.txt ;;
           none)   : > /tmp/req-keep.txt ;;
+          *)      echo "FATAL: 未知 WIFI_CHOICE '$WIFI'" >&2; exit 1 ;;
         esac
         if [ "$WIFI" = "none" ]; then
           # wifi=none 时整条无线栈从必检清单剔除，否则校验必挂
-          grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|kmod-zte-mt7916-mtwifi|wpad-openssl|luci-app-zte-mtwifi' "$REQUIRED_PKGS" > /tmp/req.txt
-        elif [ "$WIFI" = "mt76" ]; then
-          # 仅回归用；luci-app-zte-mtwifi 是 vendor 路线专属，mt76 用标准 wireless LuCI
-          grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|wpad-openssl|luci-app-zte-mtwifi' "$REQUIRED_PKGS" > /tmp/req.txt
-          printf '%s\n' kmod-mt7915e kmod-mt7916-firmware zte-mtwifi-support wpad-openssl >> /tmp/req.txt
+          grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-wlan-caldata|kmod-zte-mt7916-mtwifi|wpad-openssl|luci-app-zte-mtwifi' "$REQUIRED_PKGS" > /tmp/req.txt
         else
-          cp "$REQUIRED_PKGS" /tmp/req.txt
+          # 原生 mt76：剔除 vendor mtwifi 专属条目，换成新包名 zte-wlan-caldata
+          grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|zte-wlan-caldata|wpad-openssl|luci-app-zte-mtwifi|luci-i18n-zte-mtwifi-zh-cn' "$REQUIRED_PKGS" > /tmp/req.txt
+          printf '%s\n' kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata wpad-openssl >> /tmp/req.txt
         fi
         echo "=== 生效版必需包 ($WIFI) ==="
         grep -vE '^#|^$' /tmp/req.txt | tr '\n' ' '; echo
