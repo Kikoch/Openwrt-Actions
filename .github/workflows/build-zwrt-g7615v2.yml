@@ -135,7 +135,9 @@ env:
   #     737 的"去品牌化"只碰 drivers/* 与 include/*，不动板级识别
   #   - next 是测试分支，PPU 微码大改需实机 zwrt-ppu-selftest
   # 产物以 dispatch 传入的 source_ref 为准；此值只作 repository_dispatch 的默认。
-  REPO_REF: 34ce6d0d9064a4cb76568caeda462c6d5a0cbdf0
+  # 2026-12-11 21:1x 起：next head 5f586cd4（含 98445c18 zfp-esp SPR 修复 +
+  # 737/738 更新）。本次同时注入 KIKOCH-LAN1-PHY-RST（见 Apply board patches §4）。
+  REPO_REF: 5f586cd46c0ac3700f3b857de7b8a462a0e2f7c6
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -348,6 +350,35 @@ jobs:
         } > "$LEDUD"
         chmod +x "$LEDUD"
         echo "[3] LED uci-defaults -> $LEDUD"
+
+        # --- 4) lan1 的 PHY 硬复位（KIKOCH-LAN1-PHY-RST）---
+        # 依据 2026-12-11 三款 ZX279133 设备对比（见 OB 笔记）：
+        #   F7005MV3 与本机同通路(XMAC0 直连 RTL8221B)，但 DT 带 reset-gpios=gpio0.8；
+        #   G7615AV5 用 reset-gpios=gpio1.0(GPIO16=GPIO16)；
+        #   本机实测 GPIO16=PHY_RST：拉低 1s 后 30.0x75b5 0xe088->0xe086、
+        #   30.0x6a04 0x0503->0x0403、carrier 掉。
+        # 本机 gpio0.8 是 PON I2C SDA（不能动），故照 G7615AV5 用 gpio1.0。
+        # 目的：让 728 的 rtl822xb_zte_arm_serdes() 在干净复位态跑完 PHY_HOLD
+        # 握手（实测现网 hold=-110 超时），把 Gen2 调优 6a04/6f10/6f11 真正落地。
+        if grep -q 'KIKOCH-LAN1-PHY-RST' "$DTS"; then
+          echo "[4] DTS: KIKOCH-LAN1-PHY-RST already present"
+        else
+          test "$(grep -c 'pinctrl-0 = <&mdio0_pins>;' "$DTS")" = "1"
+          awk 'BEGIN{done=0}
+               {print}
+               /pinctrl-0 = <&mdio0_pins>;/ && !done {
+                 print "";
+                 print "\t/* KIKOCH-LAN1-PHY-RST: GPIO16 = gpio1.0 = p1-1，本机实测即 PHY_RST";
+                 print "\t * （gpio0.8 被 PON I2C SDA 占用不可用）；50ms/300ms 取 OEM rlt8226b.ko */";
+                 print "\treset-gpios = <&gpio1 0 GPIO_ACTIVE_LOW>;";
+                 print "\treset-delay-us = <50000>;";
+                 print "\treset-post-delay-us = <300000>;";
+                 done=1
+               }' "$DTS" > "$DTS.kikoch" && mv "$DTS.kikoch" "$DTS"
+          test "$(grep -c 'reset-gpios = <&gpio1 0 GPIO_ACTIVE_LOW>;' "$DTS")" = "1"
+          echo "[4] DTS: KIKOCH-LAN1-PHY-RST injected (gpio1.0, 50ms/300ms)"
+          sed -n '/KIKOCH-LAN1-PHY-RST/,+4p' "$DTS"
+        fi
 
     - name: Prepare config (extra.config -> .config -> defconfig)
       shell: bash
