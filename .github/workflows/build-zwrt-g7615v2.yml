@@ -312,25 +312,24 @@ jobs:
           echo "::warning::menu.json 里没有 admin/network/wireless，上游 luci 可能改了结构"
         fi
 
-        # --- 3) 面板 LED：lan1-4 跟随链路，wlan 常亮 ---
+        # --- 3) 面板 LED：lan1-4 跟随链路（wlan 不注入）---
         # 上游自带 99-zte-leds-sync（45e64f23 起就有），它在每次 install/sysupgrade
         # 后按 board.json + /sys/class/leds 现存节点补齐 lan1-4 的 netdev 段，并清掉
         # sysfs 已不存在的陈旧段。本脚本排在它前面（99-g < 99-z），先绑好 green:lan1-4；
         # sync 见 sysfs 已绑就跳过，不会产生重复段。
-        # WLAN 灯不能再用 netdev/ra0（2026-12-11 实机结论）：
-        #   - ra0 是 mtwifi 时代的 vendor 接口名，12-10 起本机走原生 mt76，
-        #     实际 AP 接口是 phy0-ap0 / phy1-ap0，绑 ra0 永远点不亮；
-        #   - 改绑 phy1-ap0 也不亮：DTS 的 led-wlan 节点没有 trigger-sources 指向
-        #     phy1，mac80211 的 phy1assoc/phy1radio/phy1tx 三个触发器全部绑不上
-        #     （三测 brightness 恒 0，而手动 echo 1 时 GPIO 正常 ACTIVE LOW）；
-        #   - 且 netdev 的 link 对 AP 接口恒 carrier=1，语义上也不是"有客户端"。
-        #   ⇒ 用 default-on 常亮表示"WiFi 已开启"，与设备现网手工配置一致。
+        # WLAN 灯（2026-12-11 用户决定不注入）：
+        #   - 上游不处理非端口 LED，本脚本曾写 `default-on` 常亮；用户要求去掉，
+        #     故固件保持上游默认行为，不在 uci-defaults 里碰 green:wlan。
+        #   - 设备现网 /etc/config/system 里那条 `led_wlan` 是手工配置的，
+        #     sysupgrade 保留 /etc/config ⇒ 现存机器刷完仍保持常亮；只有 -n 清空
+        #     配置的机器 WiFi 灯才会恢复默认（灭）。
         LEDUD=target/linux/zte/zx279133/base-files/etc/uci-defaults/99-g7615v2-leds
         mkdir -p "$(dirname "$LEDUD")"
         {
           printf '#!/bin/sh\n'
           printf '# G7615V2 前面板 LED：board.d/01_leds 没有本板分支，这里补 netdev 绑定。\n'
           printf '# PON/LOS 由 zte-pond 按绿色:pon / 红色:los 的 classdev 名认领，不要接管。\n'
+          printf '# WLAN 灯不在这里配置，保持上游默认行为。\n'
           printf '[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "zte,g7615v2" ] || exit 0\n\n'
           printf 'add_led() {\n'
           printf '\tuci -q delete "system.$1"\n'
@@ -345,14 +344,6 @@ jobs:
           printf 'add_led led_lan2 LAN2 green:lan2 lan2\n'
           printf 'add_led led_lan3 LAN3 green:lan3 lan3\n'
           printf 'add_led led_lan4 LAN4 green:lan4 lan4\n'
-          printf '\n# WLAN 灯：原生 mt76 无可用 phy 触发器（DTS 缺 trigger-sources），常亮表示 WiFi 开启\n'
-          printf 'if [ -e /sys/class/leds/green:wlan ]; then\n'
-          printf '\tuci -q delete system.led_wlan\n'
-          printf '\tuci set system.led_wlan=led\n'
-          printf '\tuci set system.led_wlan.name=WLAN\n'
-          printf '\tuci set system.led_wlan.sysfs=green:wlan\n'
-          printf '\tuci set system.led_wlan.trigger=default-on\n'
-          printf 'fi\n'
           printf '\nuci commit system\n'
         } > "$LEDUD"
         chmod +x "$LEDUD"
