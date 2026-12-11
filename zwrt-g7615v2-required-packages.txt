@@ -16,6 +16,15 @@ npu-qos
 sqm-npu-policy
 luci-app-zte-sqm
 
+# zte-core v3.0 拆包 (next 34ce6d0d 起)
+#   zte-core 退化成 ~8KiB execv shim（/usr/sbin/zte-core --list 可自检分派表），
+#   per-client 限速与 WAN/LAN 端口角色同步各自独立成包。
+#   三者都在 zx279133/target.mk 的 DEFAULT_PACKAGES 里，列进来只做产物层兜底。
+#   ⚠ zte-pond 不再是 zte-core 的软链 —— 由 zte-pon-tools 安装真实 ELF（下方已列）。
+zte-core
+zte-client-limits
+zte-wan-ports
+
 # zram (本次新增诉求: 512 MiB 机型靠它兜内存)
 # kmod-lib-lzo 不列 —— 它是 kmod-zram 的自动依赖, 且设备可能因后端不同而不装,
 # 列进来会让校验在换压缩后端时误判。

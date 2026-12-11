@@ -110,8 +110,32 @@ env:
   # usb2/usb3 按上游 DTS 保持打开（USB on）。
   # 2026-12-10 新基线（20 提交，含 733/734 lan1 四处根因修复 + 45e64f23 PON
   # quiesce 回退[防 sysupgrade 挂死] + 原生 mt76 转正/master 版 728/730/DTS）。
+  # 2026-12-11 起切 **next 分支（ZWRT Next v3.0，公开测试线）**，34ce6d0d。
+  # 相对设备现有的 45e64f23 共 11 个提交，其中 master 7 条 + v3.0 重构 4 条。
+  # 与本机 G7615V2 相关、且是本次升级动机的：
+  #   - f53b7b6d Wi-Fi D-15 Fake-IP 旁路 + WOE direct-TUN 快路径 + 1Hz STA/FDB
+  #   - f85cb71f Prism r12: IPv6 CIDR 换源 mayaxcn/china-ip-list（正对本机旧
+  #     chnroute_v6 行数模 10/8 触发 nft 语法错的遗留问题）; 70909e2c Prism r11
+  #   - 2b5aa875 PON 模式按 zte,supported-pon-modes 钳制（防误选 EPON/10G-EPON
+  #     导致不注册，本机冒充 F677V9 走 XG-PON）
+  #   - 737-a33c8000 v3.0：2.5G PHY 改 phydev->lock + phylib/C45/C22 解耦
+  #     ⇒ 本机 lan1（RTL8221B, xmac_rx_frames=0 / hold=-110）最值得一试的改动
+  #   - 736（next 新增）flowtable: inline VLAN+PPPoE+隧道叠加、保留 SQM 的
+  #     skb->priority/mark、GSO 预分段 ⇒ 本机 WAN 正是 pon.12(VLAN12+PPPoE)
+  #   - 735 PPU 微码 v2.0 四 Zone 重排（6089 行补丁，需 zwrt-ppu-selftest 验收）
+  #   - zte-core 拆 7 包：zte-core 变 ~8KiB execv shim，新增 zte-client-limits /
+  #     zte-wan-ports，npu-qos / sqm-npu-policy / zte-pon-tools / zte-fwslot 独立
+  #     ⇒ 已逐包核对安装路径与 shim 分派表一一对应，zte-pond 仍是真实 ELF
+  #     （由 zte-pon-tools 提供，不再是 zte-core 的软链）
+  # 已知风险（刷机前必读）：
+  #   - 默认 SSID 在 v3.0 改为 ZWRT-2G/ZWRT-5G（mac80211.uc 默认值）。本机
+  #     走 sysupgrade 保留 /etc/config，Kikoch/Kikoch_5G 不会被覆盖；
+  #     只有 sysupgrade -n 才会变成 ZWRT-2G/5G
+  #   - DTS 与 zte_g7615v2.mk 在 45e64f23..next 区间**零改动**（已 diff 确认），
+  #     737 的"去品牌化"只碰 drivers/* 与 include/*，不动板级识别
+  #   - next 是测试分支，PPU 微码大改需实机 zwrt-ppu-selftest
   # 产物以 dispatch 传入的 source_ref 为准；此值只作 repository_dispatch 的默认。
-  REPO_REF: 45e64f23e44a0aec401ad7a6ed1a834fd0f40ee8
+  REPO_REF: 34ce6d0d9064a4cb76568caeda462c6d5a0cbdf0
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -288,7 +312,19 @@ jobs:
           echo "::warning::menu.json 里没有 admin/network/wireless，上游 luci 可能改了结构"
         fi
 
-        # --- 3) 面板 LED：lan1-4 跟随链路，wlan 跟随 ra0 ---
+        # --- 3) 面板 LED：lan1-4 跟随链路，wlan 常亮 ---
+        # 上游自带 99-zte-leds-sync（45e64f23 起就有），它在每次 install/sysupgrade
+        # 后按 board.json + /sys/class/leds 现存节点补齐 lan1-4 的 netdev 段，并清掉
+        # sysfs 已不存在的陈旧段。本脚本排在它前面（99-g < 99-z），先绑好 green:lan1-4；
+        # sync 见 sysfs 已绑就跳过，不会产生重复段。
+        # WLAN 灯不能再用 netdev/ra0（2026-12-11 实机结论）：
+        #   - ra0 是 mtwifi 时代的 vendor 接口名，12-10 起本机走原生 mt76，
+        #     实际 AP 接口是 phy0-ap0 / phy1-ap0，绑 ra0 永远点不亮；
+        #   - 改绑 phy1-ap0 也不亮：DTS 的 led-wlan 节点没有 trigger-sources 指向
+        #     phy1，mac80211 的 phy1assoc/phy1radio/phy1tx 三个触发器全部绑不上
+        #     （三测 brightness 恒 0，而手动 echo 1 时 GPIO 正常 ACTIVE LOW）；
+        #   - 且 netdev 的 link 对 AP 接口恒 carrier=1，语义上也不是"有客户端"。
+        #   ⇒ 用 default-on 常亮表示"WiFi 已开启"，与设备现网手工配置一致。
         LEDUD=target/linux/zte/zx279133/base-files/etc/uci-defaults/99-g7615v2-leds
         mkdir -p "$(dirname "$LEDUD")"
         {
@@ -309,8 +345,14 @@ jobs:
           printf 'add_led led_lan2 LAN2 green:lan2 lan2\n'
           printf 'add_led led_lan3 LAN3 green:lan3 lan3\n'
           printf 'add_led led_lan4 LAN4 green:lan4 lan4\n'
-          printf '\n# WLAN 灯：vendor mtwifi 的 2.4G 接口是 ra0（5G 的 rax0 不带 tpt 触发器）\n'
-          printf 'add_led led_wlan WLAN green:wlan ra0\n'
+          printf '\n# WLAN 灯：原生 mt76 无可用 phy 触发器（DTS 缺 trigger-sources），常亮表示 WiFi 开启\n'
+          printf 'if [ -e /sys/class/leds/green:wlan ]; then\n'
+          printf '\tuci -q delete system.led_wlan\n'
+          printf '\tuci set system.led_wlan=led\n'
+          printf '\tuci set system.led_wlan.name=WLAN\n'
+          printf '\tuci set system.led_wlan.sysfs=green:wlan\n'
+          printf '\tuci set system.led_wlan.trigger=default-on\n'
+          printf 'fi\n'
           printf '\nuci commit system\n'
         } > "$LEDUD"
         chmod +x "$LEDUD"
