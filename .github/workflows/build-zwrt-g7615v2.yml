@@ -142,12 +142,10 @@ env:
   #   &nppt 改 eth0，板级 mk 加 kmod-zte-zx279201。⇒ 删掉 KIKOCH-LAN1-PHY-RST
   #   注入（上游已有同一 reset-gpios，避免双注入），改为校验上游修复存在（§4）。
   #   另含 mxl-gpy 延后 SGMII(Fix #187)、ME84 PON(Fix #181)、SQM per-client(PR#186)。
-  # 2026-12-12 11:3x 起本地补 SQM slot 缺口（不改 REPO_REF）：companion 重构后
-  #   lan1 注册为 companion_lan_ndev，360-npu-qos.patch 的 zx279133_qos_slot()
-  #   不认它 ⇒ sqm-npu-ctl SET_SCHED 报 "lan sched lan1 failed: Not supported"
-  #   ⇒ enabled=0。431 patch 明确 companion 用户口走 SSCH port-4（2.2G pacing），
-  #   故在 Apply board patches 里把它映射进 slot 4（见 §5）。
-  REPO_REF: 2180cdb82c28ff2ef2654cc4e7cfa3886fae2000
+  # 2026-12-12 23:2x：切上游 next c22cbc0534 复测 #192。上游 efed59022b +
+  #   c22cbc0534 已原生把 companion_lan_ndev 映射进 slot 4、让 status 优先显示
+  #   lan1，并在用户态按 DT 排除内部导管 eth0 ⇒ 删除本地 §5 注入补丁。
+  REPO_REF: c22cbc0534af2a7041b5a161d2e45f1b765ec5ba
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -381,38 +379,21 @@ jobs:
         grep -q 'label = "eth0";' "$DTS" || { echo "FATAL: nppt eth0 conduit label missing"; exit 1; }
         echo "[4] DTS: upstream native lan1 fix present (GPIO16 reset + ZX279201 companion + UNI57 conduit)"
 
-        # --- 5) SQM SSCH slot 映射：companion lan1 (ZX279201 XMAC3) -> slot 4 ---
-        # 2180cdb 把 2.5G lan1 改挂 companion XMAC3，注册为 companion_lan_ndev
-        # （730 patch），但内核 360-npu-qos.patch 的 zx279133_qos_slot() 只认
-        # pon/eth/lan/phys_ports ⇒ lan1 返回 -EOPNOTSUPP，用户态
-        # sqm_ctl_policy.c:1193 的 SET_SCHED 失败 ⇒ sqm-npu enabled=0。
-        # 431 patch 明确 companion 用户口走 SSCH port-4（2.2 Gb/s pacing），
-        # 故把 companion_lan_ndev 映射到 slot 4（与 lan_ndev 同槽）。
-        # 只改 patch 的 "+" 行且行数不变，hunk header 无需重算；上游若自行修复
-        # 导致锚点变化会 FATAL，提醒维护者删掉本段。
+        # --- 5) 核验上游 #192 原生修复（不再注入本地 slot 补丁） ---
+        # efed59022b 在 732-qos patch 内把 companion_lan_ndev 映射进 slot 4，
+        # 并让 qos_slot_ndev(4) 优先返回 lan1；c22cbc0534 在用户态按 DT
+        # 排除内部导管 eth0。这里只做存在性断言，任何漂移直接 FATAL。
         QOSPATCH=target/linux/zte/patches-7.3/360-net-zx279133-npu-qos.patch
-        test -f "$QOSPATCH" || { echo "FATAL: $QOSPATCH missing"; exit 1; }
-        python3 - "$QOSPATCH" <<'PY'
-        import sys
-
-        p = sys.argv[1]
-        s = open(p, encoding='utf-8').read()
-        repls = [
-            ("+\tif (dev == eth->lan_ndev)\n",
-             "+\tif (dev == eth->lan_ndev || dev == rcu_access_pointer(eth->companion_lan_ndev))\n"),
-            ("+\tif (slot == 4U && eth->lan_ndev)\n+\t\treturn eth->lan_ndev;\n",
-             "+\tif (slot == 4U && (eth->lan_ndev || rcu_access_pointer(eth->companion_lan_ndev)))\n"
-             "+\t\treturn eth->lan_ndev ? eth->lan_ndev : rcu_access_pointer(eth->companion_lan_ndev);\n"),
-        ]
-        for old, new in repls:
-            n = s.count(old)
-            if n != 1:
-                sys.exit("FATAL: %s: expected 1 anchor, got %d: %r" % (p, n, old[:60]))
-            s = s.replace(old, new, 1)
-        open(p, 'w', encoding='utf-8').write(s)
-        PY
-        grep -q 'rcu_access_pointer(eth->companion_lan_ndev)' "$QOSPATCH" || { echo "FATAL: companion slot mapping not applied"; exit 1; }
-        echo "[5] SQM: companion lan1 mapped to SSCH slot 4 in zx279133_qos_slot()"
+        UPSTREAM_QOS=target/linux/zte/patches-7.3/732-net-zx279133-sqm-pon-shaper-red-ctrl-q0.patch
+        SQMCTL=package/zte/sqm-npu-policy/src/sqm_ctl_policy.c
+        test -f "$QOSPATCH" && test -f "$UPSTREAM_QOS" && test -f "$SQMCTL" || { echo "FATAL: #192 patch files missing"; exit 1; }
+        grep -q 'dev == rcu_access_pointer(eth->companion_lan_ndev)' "$UPSTREAM_QOS" || { echo "FATAL: upstream slot4 mapping missing"; exit 1; }
+        grep -q 'return c_lan' "$UPSTREAM_QOS" || { echo "FATAL: upstream slot4 display priority missing"; exit 1; }
+        grep -q 'sqm_is_companion_conduit' "$SQMCTL" || { echo "FATAL: upstream eth0 conduit filter missing"; exit 1; }
+        if grep -q 'rcu_access_pointer(eth->companion_lan_ndev)' "$QOSPATCH"; then
+          echo "FATAL: local #192 slot patch still present; remove it"; exit 1
+        fi
+        echo "[5] upstream #192 fix verified; local slot patch absent"
 
         # --- 6) 面板 LED swap：BOM 批次把 power/wlan 丝印与 GPIO 接反 ---
         # 上游 DTS 头注释明确 "some BOM batches swap the power/wlan silkscreen
