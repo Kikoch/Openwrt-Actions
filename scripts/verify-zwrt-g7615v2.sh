@@ -76,6 +76,24 @@ else
     fi
   done
   echo "=== 前六只读分区偏移全部吻合 ✓ ==="
+
+  # LED swap：本机 BOM 把 power/wlan 丝印与 GPIO 接反, 编译期 §6 对调。
+  # 校验"实际参与编译的 build_dir 副本"而非仓库源, 否则注入段失效也能过。
+  # 期望: led_power=gpio1.6(default on), led-wlan=gpio1.13。
+  python3 - "$DTS" <<'PY'
+import re, sys
+s = open(sys.argv[1], encoding='utf-8').read()
+def gpio_of(fn):
+    m = re.search(r'function\s*=\s*' + fn + r';\s*\n\s*gpios\s*=\s*<&gpio1\s+(\d+)\s+GPIO_ACTIVE_LOW>', s)
+    return m.group(1) if m else None
+p, w = gpio_of('LED_FUNCTION_POWER'), gpio_of('LED_FUNCTION_WLAN')
+if p != '6' or w != '13':
+    print('FATAL: LED swap 未生效: power=gpio1.%s wlan=gpio1.%s (期望 6 / 13)' % (p, w))
+    print('::error::LED swap 未生效, 面板电源/WLAN 灯位会与丝印相反')
+    sys.exit(1)
+print('  ✓ LED swap: power=gpio1.6(丝印电源) wlan=gpio1.13(丝印WLAN)')
+PY
+  [ "$?" -eq 0 ] || FAIL=1
 fi
 
 # ---------------------------------------------------------------

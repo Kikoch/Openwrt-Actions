@@ -324,24 +324,24 @@ jobs:
           echo "::warning::menu.json 里没有 admin/network/wireless，上游 luci 可能改了结构"
         fi
 
-        # --- 3) 面板 LED：lan1-4 跟随链路（wlan 不注入）---
+        # --- 3) 面板 LED：lan1-4 跟随链路 + WLAN 常亮 ---
         # 上游自带 99-zte-leds-sync（45e64f23 起就有），它在每次 install/sysupgrade
         # 后按 board.json + /sys/class/leds 现存节点补齐 lan1-4 的 netdev 段，并清掉
         # sysfs 已不存在的陈旧段。本脚本排在它前面（99-g < 99-z），先绑好 green:lan1-4；
         # sync 见 sysfs 已绑就跳过，不会产生重复段。
-        # WLAN 灯（2026-12-11 用户决定不注入）：
-        #   - 上游不处理非端口 LED，本脚本曾写 `default-on` 常亮；用户要求去掉，
-        #     故固件保持上游默认行为，不在 uci-defaults 里碰 green:wlan。
-        #   - 设备现网 /etc/config/system 里那条 `led_wlan` 是手工配置的，
-        #     sysupgrade 保留 /etc/config ⇒ 现存机器刷完仍保持常亮；只有 -n 清空
-        #     配置的机器 WiFi 灯才会恢复默认（灭）。
+        # WLAN 灯（2026-12-12 改回注入，配合 §6 的 DTS swap）：
+        #   - 上游 DTS 的 led-wlan 用 `phy0tpt` 触发器，但本机 mt76 AP 模式实测
+        #     该 trigger 与 netdev/phyXassoc 均不绑定（brightness 恒 0，见 ob 笔记
+        #     2026-12-11 §七）⇒ 用 default-on 常亮，保证 -n 清空配置后灯也亮。
+        #   - 12-11 曾按"用户不需要"删掉该段（cfe3661），代价是 -n 后 WiFi 灯灭；
+        #     现随 BOM swap 批次确认一并加回，固件自洽，不依赖 /etc/config 里手工段。
         LEDUD=target/linux/zte/zx279133/base-files/etc/uci-defaults/99-g7615v2-leds
         mkdir -p "$(dirname "$LEDUD")"
         {
           printf '#!/bin/sh\n'
           printf '# G7615V2 前面板 LED：board.d/01_leds 没有本板分支，这里补 netdev 绑定。\n'
           printf '# PON/LOS 由 zte-pond 按绿色:pon / 红色:los 的 classdev 名认领，不要接管。\n'
-          printf '# WLAN 灯不在这里配置，保持上游默认行为。\n'
+          printf '# WLAN 灯：BOM swap 批次经 §6 对调后 green:wlan=gpio1.13(丝印 WLAN)，default-on 常亮。\n'
           printf '[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "zte,g7615v2" ] || exit 0\n\n'
           printf 'add_led() {\n'
           printf '\tuci -q delete "system.$1"\n'
@@ -356,6 +356,12 @@ jobs:
           printf 'add_led led_lan2 LAN2 green:lan2 lan2\n'
           printf 'add_led led_lan3 LAN3 green:lan3 lan3\n'
           printf 'add_led led_lan4 LAN4 green:lan4 lan4\n'
+          printf '\n# WLAN: DTS phy0tpt 在 mt76 AP 模式不触发，default-on 常亮\n'
+          printf "uci -q delete system.led_wlan\n"
+          printf "uci set system.led_wlan=led\n"
+          printf "uci set system.led_wlan.name='WLAN'\n"
+          printf "uci set system.led_wlan.sysfs='green:wlan'\n"
+          printf "uci set system.led_wlan.trigger='default-on'\n"
           printf '\nuci commit system\n'
         } > "$LEDUD"
         chmod +x "$LEDUD"
@@ -407,6 +413,42 @@ jobs:
         PY
         grep -q 'rcu_access_pointer(eth->companion_lan_ndev)' "$QOSPATCH" || { echo "FATAL: companion slot mapping not applied"; exit 1; }
         echo "[5] SQM: companion lan1 mapped to SSCH slot 4 in zx279133_qos_slot()"
+
+        # --- 6) 面板 LED swap：BOM 批次把 power/wlan 丝印与 GPIO 接反 ---
+        # 上游 DTS 头注释明确 "some BOM batches swap the power/wlan silkscreen
+        # between gpio1.13 and gpio1.6"，但 DTS 节点只按主流批次定义：
+        #   led_power = gpio1.13(default-state on) / led-wlan = gpio1.6(phy0tpt)
+        # 本机（网关 16.1 = G7615V2，用户 12-12 实机确认）属 swap 批次：
+        #   丝印「电源」键实际 = gpio1.6 = 软件 green:wlan
+        #   丝印「WLAN」灯实际 = gpio1.13 = 软件 green:power
+        # ⇒ 编译期对调两个节点的 gpios，让"灯名/触发语义"落到正确物理灯位：
+        #   led_power  -> gpio1.6  (default-state on => 丝印电源键常亮)
+        #   led-wlan   -> gpio1.13 (default-on 见 §3 => 丝印 WLAN 灯常亮)
+        # 只改这两行 gpios，不动 function/color/aliases/trigger；幂等。
+        # 上游若改了 LED 节点结构导致锚点漂移会 FATAL，提醒维护者复核。
+        python3 - "$DTS" <<'PY'
+        import sys
+        p = sys.argv[1]
+        s = open(p, encoding='utf-8').read()
+        pairs = [
+            ("function = LED_FUNCTION_POWER;\n\t\t\tgpios = <&gpio1 13 GPIO_ACTIVE_LOW>;",
+             "function = LED_FUNCTION_POWER;\n\t\t\tgpios = <&gpio1 6 GPIO_ACTIVE_LOW>;"),
+            ("function = LED_FUNCTION_WLAN;\n\t\t\tgpios = <&gpio1 6 GPIO_ACTIVE_LOW>;",
+             "function = LED_FUNCTION_WLAN;\n\t\t\tgpios = <&gpio1 13 GPIO_ACTIVE_LOW>;"),
+        ]
+        for old, new in pairs:
+            n_old, n_new = s.count(old), s.count(new)
+            if n_old == 1 and n_new == 0:
+                s = s.replace(old, new, 1)               # 主流批次 -> 对调
+            elif n_old == 0 and n_new == 1:
+                pass                                       # 已对调, 幂等跳过
+            else:
+                sys.exit("FATAL: %s: LED gpio anchor old=%d new=%d, upstream DTS 结构变了, 人工复核" % (p, n_old, n_new))
+        open(p, 'w', encoding='utf-8').write(s)
+        print("[6] LED swap: led_power->gpio1.6, led-wlan->gpio1.13 (idempotent)")
+        PY
+        grep -q 'function = LED_FUNCTION_POWER;' "$DTS" || { echo "FATAL: led_power node gone"; exit 1; }
+        echo "[6] G7615V2 BOM swap 批次 LED 丝印对齐完成"
 
     - name: Prepare config (extra.config -> .config -> defconfig)
       shell: bash
