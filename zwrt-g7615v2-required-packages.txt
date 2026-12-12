@@ -11,6 +11,13 @@ kmod-zte-direct-ge
 zte-pon-tools
 luci-app-zte-pon
 
+# 2.5G lan1 companion switch (next 6c565e507b, 12-11 23:05 原生修复)
+# 上游按 OEM 固件反汇编确认 G7615V2 与 G7615AV5 同构：2.5G lan1 经
+# SSP0→ZX279201 companion XMAC3/SerDes3，SoC XMAC0 仅作 10GBASE-R UNI57
+# conduit。由 433-mfd-zx279201.patch 提供驱动、zte_g7615v2.mk 的
+# DEVICE_PACKAGES 带入。缺此包 lan1 DTS 节点无驱动绑定 ⇒ 2.5G 口废。
+kmod-zte-zx279201
+
 # NPU 流表 / SQM (ZX279133 的 wire-speed fastpath 走这套)
 npu-qos
 sqm-npu-policy
