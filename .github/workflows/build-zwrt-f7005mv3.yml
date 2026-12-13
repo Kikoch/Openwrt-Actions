@@ -62,9 +62,13 @@ on:
 
 env:
   REPO_URL: https://github.com/fxfall/ZWRT
-  # 与 G7615V2 线同一个 pin: 上游 master HEAD 2026-12-04。
-  # 先把两条线钉在同一 commit 上, 产物差异才只来自 target/config, 不是源码漂移。
-  REPO_REF: cf4a63fcd8177f05a0463d7a9ed775f8d8b92a86
+  # 2026-12-13 23:4x：抬到 next c1c3b86b484b（原 pin 2026-12-04 master cf4a63fc）。
+  #   动因同 V2 线：上游 2563fa1e 新增 zte-meshd 2.2.0 + luci-app-zte-mesh，
+  #   cf4a63fc 里根本没有这两个包目录 ⇒ 不抬 pin，extra.config 的
+  #   CONFIG_PACKAGE_zte-meshd=y 会被 defconfig 静默丢弃，产物层校验必失败。
+  #   c1c3b86b 另含 c22cbc 的 SQM/per-client 与 FTTR 补丁，两条线仍同源同 pin，
+  #   产物差异只来自 target/config —— 便于逐包对账。
+  REPO_REF: c1c3b86b484bf6c1946abaa8681b8415adf27d17
   CONFIG_FILE: zwrt-f7005mv3-extra.config
   REQUIRED_PKGS: zwrt-f7005mv3-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -366,6 +370,38 @@ jobs:
     - name: Check space usage
       if: (!cancelled())
       run: df -hT
+
+    - name: Collect ZTE mesh apks
+      id: collect_apk
+      # bin/targets/*/*/packages 在 Organize files 里会被整目录删除，先把两个包
+      # 拷到工作区独立目录，作为单独 artifact 上传（纯用户态、无 kmod，
+      # 不受 vermagic/ABI 限制，可直接 apk add 到别的机器）。
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
+      run: |
+        set -eu
+        OUT="$GITHUB_WORKSPACE/zwrt-mesh-apk"
+        mkdir -p "$OUT"
+        n=0
+        for p in zte-meshd luci-app-zte-mesh; do
+          for f in openwrt/bin/targets/*/*/packages/${p}-*.apk; do
+            [ -e "$f" ] || continue
+            cp -v "$f" "$OUT/"
+            n=$((n + 1))
+          done
+        done
+        echo "collected $n apk(s)"
+        ls -l "$OUT"
+        if [ "$n" -lt 2 ]; then
+          echo "::error::期望 2 个 mesh apk(zte-meshd / luci-app-zte-mesh), 实际 $n —— 包没编出来"
+          exit 1
+        fi
+
+    - name: Upload ZTE mesh apks
+      uses: actions/upload-artifact@v5
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && steps.collect_apk.outcome == 'success' && !cancelled()
+      with:
+        name: ZWRT_F7005MV3_mesh_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        path: ${{ github.workspace }}/zwrt-mesh-apk
 
     - name: Organize files
       id: organize

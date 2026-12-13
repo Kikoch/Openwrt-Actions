@@ -142,10 +142,11 @@ env:
   #   &nppt 改 eth0，板级 mk 加 kmod-zte-zx279201。⇒ 删掉 KIKOCH-LAN1-PHY-RST
   #   注入（上游已有同一 reset-gpios，避免双注入），改为校验上游修复存在（§4）。
   #   另含 mxl-gpy 延后 SGMII(Fix #187)、ME84 PON(Fix #181)、SQM per-client(PR#186)。
-  # 2026-12-13：本线按上游 next 最新 HEAD 构建。V2 线的 companion slot 修复在同批
-  #   上游提交中，AV5 的 companion / LED / PON 板级定义全部由上游 board.mk + DTS
-  #   提供，不需要注入任何本地补丁。dispatch 传入的 source_ref 优先于此 pin。
-  REPO_REF: f6aaaf3cbe54b8be4f81e367e059f04a88568ff5
+  # 2026-12-13 23:4x：钉到 next c1c3b86b484b（含 zte-meshd 2.2.0 与 ucode NUL
+  #   崩循环修复）。AV5 profile 的 DEVICE_PACKAGES 本来就带 zte-meshd /
+  #   luci-app-zte-mesh，但 pin 停在 f6aaaf3 时包目录还不存在 —— 自动跟踪
+  #   dispatch 会传 source_ref 覆盖，因此只有手动/推送构建才踩这个坑。
+  REPO_REF: c1c3b86b484bf6c1946abaa8681b8415adf27d17
   CONFIG_FILE: zwrt-g7615av5-extra.config
   REQUIRED_PKGS: zwrt-g7615av5-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -547,6 +548,37 @@ jobs:
     - name: Check space usage
       if: (!cancelled())
       run: df -hT
+
+    - name: Collect ZTE mesh apks
+      id: collect_apk
+      # bin/targets/*/*/packages 在 Organize files 里会被整目录删除，先把两个包
+      # 拷到工作区独立目录，作为单独 artifact 上传（纯用户态、无 kmod）。
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
+      run: |
+        set -eu
+        OUT="$GITHUB_WORKSPACE/zwrt-mesh-apk"
+        mkdir -p "$OUT"
+        n=0
+        for p in zte-meshd luci-app-zte-mesh; do
+          for f in openwrt/bin/targets/*/*/packages/${p}-*.apk; do
+            [ -e "$f" ] || continue
+            cp -v "$f" "$OUT/"
+            n=$((n + 1))
+          done
+        done
+        echo "collected $n apk(s)"
+        ls -l "$OUT"
+        if [ "$n" -lt 2 ]; then
+          echo "::error::期望 2 个 mesh apk(zte-meshd / luci-app-zte-mesh), 实际 $n —— 包没编出来"
+          exit 1
+        fi
+
+    - name: Upload ZTE mesh apks
+      uses: actions/upload-artifact@v5
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && steps.collect_apk.outcome == 'success' && !cancelled()
+      with:
+        name: ZWRT_G7615AV5_mesh_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        path: ${{ github.workspace }}/zwrt-mesh-apk
 
     - name: Organize files
       id: organize

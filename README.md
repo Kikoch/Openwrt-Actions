@@ -18,6 +18,13 @@
 | 4 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，`REPO_REF` 钉 `cf4a63fcd8` | 新线，含 zram；Wi-Fi 走厂商 mtwifi（内核 7.3 下 mt76/backports-6.18.55 必挂）；首刷走串口 `loady`（U-Boot 网口只发不收） |
 | 5 | `build-zwrt-f7005mv3.yml` | ZTE ZXHN F7005MV3 / ZX279133（10G-EPON/XG-PON ONU） | 同上，同一 pin `cf4a63fcd8` | 与线 4 **软件包集合除 Wi-Fi 外完全一致**（便于逐包对账）；本机 `wifi=0` 无射频、无 wlan 分区 ⇒ **不带任何 Wi-Fi 组件**（mtwifi/wpad/mt76 全部 not set 并反向断言）；分区布局不同（kernel 16M@`0x700000` + ubi 233M@`0x1700000`）；本机 U-Boot 网口可用，首刷走 `tftpboot` 而非 `loady` |
 
+> **三条 ZWRT 线（4/5/AV5）统一内置 `zte-meshd` + `luci-app-zte-mesh`**（2026-12-13 起）：
+> 上游只把这两个包写进 AV5 profile 的 `DEVICE_PACKAGES`，V2 / F7005MV3 的 profile 没有，
+> 所以 `zwrt-*-extra.config` 各写了 `CONFIG_PACKAGE_zte-meshd=y` / `luci-app-zte-mesh=y`，
+> 并且三条线都会在 `rm -rf packages` 之前把两个 apk 单独打成 `*_mesh_apk_*` artifact
+> （纯用户态、无 kmod，可 `apk add` 装到不重刷的机器）。`zte-fttrd` / `luci-app-zte-fttr`
+> 只在 AV5 由 board.mk 带入 —— 它依赖 DT 的 `zte,companion-fttr`，V2 没有 UNI56 下联口。
+
 > 已删除的实验线：原「Build ImmortalWrt XG-040G-MD」（DTS / 内核补丁需持续 rebase）与
 > 「ONU 线」（`naoki66/ImmortalWrt-for-Gemtek-brightspeed` + `luci-app-onu`，2026-10-09 建、
 > 2026-11-15 删）。要恢复可 `git revert` 对应删除提交。

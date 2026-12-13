@@ -87,3 +87,8 @@ kmod-usb-net-rtl8152
 kmod-usb-serial-ch341
 iw
 wireless-regdb
+
+# ZTE 统一 Mesh 控制器 (2026-12-13 上游 2563fa1e 新增)
+# board.mk 的 DEVICE_PACKAGES 已带，这里做产物层兜底，防止隐式丢失。
+zte-meshd
+luci-app-zte-mesh
