@@ -678,38 +678,41 @@ jobs:
       if: (!cancelled())
       run: df -hT
 
-    - name: Collect ZTE mesh apks
+    - name: Collect ZTE mesh/fttr apks
       id: collect_apk
       # bin/targets/*/*/packages 在下一步 Organize files 里会被整目录删除，所以先把
       # 本线显式选进镜像的包拷到工作区 zwrt-mesh-apk/，作为独立 artifact 上传。
-      # 目的：不重刷也能把 zte-meshd / luci-app-zte-mesh 装到别的机器上（两者都是
-      # 纯用户态，无 kmod，不受 vermagic/ABI 限制）。不放进固件目录，避免
-      # Release 的 files: $FIRMWARE/* 通配把子目录一起喂进去。
+      # 目的：不重刷也能把 zte-meshd / zte-fttrd / 两个 LuCI 前端装到别的机器上
+      # （都是纯用户态，无 kmod，不受 vermagic/ABI 限制）。kmod-i2c-gpio 是
+      # zte-fttrd 的硬依赖，顺手一起带上，避免目标机临时装不上；它受 vermagic
+      # 限制，只能装在同源内核上，这点写在 artifact 里靠文件名自明。
+      # 不放进固件目录，避免 Release 的 files: $FIRMWARE/* 通配把子目录一起喂进去。
       if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
       run: |
         set -eu
         OUT="$GITHUB_WORKSPACE/zwrt-mesh-apk"
         mkdir -p "$OUT"
         n=0
-        for p in zte-meshd luci-app-zte-mesh; do
+        want="zte-meshd luci-app-zte-mesh zte-fttrd luci-app-zte-fttr"
+        for p in $want kmod-i2c-gpio; do
           for f in openwrt/bin/targets/*/*/packages/${p}-*.apk; do
             [ -e "$f" ] || continue
             cp -v "$f" "$OUT/"
-            n=$((n + 1))
+            case " $want " in *" $p "*) n=$((n + 1)) ;; esac
           done
         done
-        echo "collected $n apk(s)"
+        echo "collected $n userspace apk(s)"
         ls -l "$OUT"
-        if [ "$n" -lt 2 ]; then
-          echo "::error::期望 2 个 mesh apk(zte-meshd / luci-app-zte-mesh), 实际 $n —— 包没编出来"
+        if [ "$n" -lt 4 ]; then
+          echo "::error::期望 4 个用户态 apk(zte-meshd / luci-app-zte-mesh / zte-fttrd / luci-app-zte-fttr), 实际 $n —— 有包没编出来"
           exit 1
         fi
 
-    - name: Upload ZTE mesh apks
+    - name: Upload ZTE mesh/fttr apks
       uses: actions/upload-artifact@v5
       if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && steps.collect_apk.outcome == 'success' && !cancelled()
       with:
-        name: ZWRT_G7615V2_mesh_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        name: ZWRT_G7615V2_mesh_fttr_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
         path: ${{ github.workspace }}/zwrt-mesh-apk
 
     - name: Organize files

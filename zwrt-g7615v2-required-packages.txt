@@ -87,6 +87,13 @@ firewall4
 zte-meshd
 luci-app-zte-mesh
 
+# ZTE FTTR 下联 mini-OLT (2026-12-13 上游 5701950e 新增, 用户要求一并选入)
+# 运行时默认 enabled '0' 且要求 DT `zte,companion-fttr`，V2 无 UNI56 下联口
+# ⇒ 只装不启。kmod-i2c-gpio 是 zte-fttrd 的硬依赖，一并校验（缺了它 apk 装不上）。
+zte-fttrd
+luci-app-zte-fttr
+kmod-i2c-gpio
+
 # USB/Wi-Fi 用户态与设备类驱动 (2026-12-06 补齐, 产物层必须能看到)
 usbutils
 kmod-fs-vfat
