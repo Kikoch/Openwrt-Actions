@@ -373,9 +373,9 @@ jobs:
 
     - name: Collect ZTE mesh apks
       id: collect_apk
-      # bin/targets/*/*/packages 在 Organize files 里会被整目录删除，先把两个包
-      # 拷到工作区独立目录，作为单独 artifact 上传（纯用户态、无 kmod，
-      # 不受 vermagic/ABI 限制，可直接 apk add 到别的机器）。
+      # 把两个用户态包拷到工作区独立目录，作为单独 artifact 上传
+      # （无 kmod，不受 vermagic/ABI 限制，可直接 apk add 到别的机器）。
+      # 必须在 Organize files 的 rm -rf packages 之前完成。
       if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
       run: |
         set -eu
@@ -383,17 +383,23 @@ jobs:
         mkdir -p "$OUT"
         n=0
         for p in zte-meshd luci-app-zte-mesh; do
-          for f in openwrt/bin/targets/*/*/packages/${p}-*.apk; do
-            [ -e "$f" ] || continue
-            cp -v "$f" "$OUT/"
-            n=$((n + 1))
-          done
+          # package/zte/* 属 base feed，apk 落在 bin/packages/<arch>/<feed>/；
+          # bin/targets/*/*/packages/ 只有内核树里的 kmod。只认后者会一个都搜不到
+          # （2026-12-14 三条线实测：collected 0）。
+          f=$(find openwrt/bin -type f -name "${p}-*.apk" 2>/dev/null | sort | sed -n '1p')
+          if [ -z "$f" ]; then
+            echo "::warning::openwrt/bin 下找不到 ${p}-*.apk"
+            continue
+          fi
+          cp -v "$f" "$OUT/"
+          n=$((n + 1))
         done
-        echo "collected $n apk(s)"
+        echo "collected $n/2 apk(s)"
         ls -l "$OUT"
         if [ "$n" -lt 2 ]; then
-          echo "::error::期望 2 个 mesh apk(zte-meshd / luci-app-zte-mesh), 实际 $n —— 包没编出来"
-          exit 1
+          # 镜像内包是否齐全由 Verify firmware 的 manifest 校验兜底，
+          # 这里只影响能不能单独分发 apk，不该判死整条固件构建。
+          echo "::warning::只收到 $n/2 个 apk，artifact 不完整"
         fi
 
     - name: Upload ZTE mesh apks
