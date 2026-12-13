@@ -695,17 +695,24 @@ jobs:
         n=0
         want="zte-meshd luci-app-zte-mesh zte-fttrd luci-app-zte-fttr"
         for p in $want kmod-i2c-gpio; do
-          for f in openwrt/bin/targets/*/*/packages/${p}-*.apk; do
-            [ -e "$f" ] || continue
-            cp -v "$f" "$OUT/"
-            case " $want " in *" $p "*) n=$((n + 1)) ;; esac
-          done
+          # 包产物不止一个目录：package/zte/* 属 base feed，apk 落在
+          # bin/packages/<arch>/<feed>/；kmod-* 属内核树，落在
+          # bin/targets/<target>/<subtarget>/packages/。只认后者会一个都搜不到
+          # （2026-12-14 实测：V2 只捞到 kmod-i2c-gpio，四个用户态包全漏）。
+          f=$(find openwrt/bin -type f -name "${p}-*.apk" 2>/dev/null | sort | sed -n '1p')
+          if [ -z "$f" ]; then
+            echo "::warning::openwrt/bin 下找不到 ${p}-*.apk"
+            continue
+          fi
+          cp -v "$f" "$OUT/"
+          case " $want " in *" $p "*) n=$((n + 1)) ;; esac
         done
-        echo "collected $n userspace apk(s)"
+        echo "collected $n/4 userspace apk(s)"
         ls -l "$OUT"
         if [ "$n" -lt 4 ]; then
-          echo "::error::期望 4 个用户态 apk(zte-meshd / luci-app-zte-mesh / zte-fttrd / luci-app-zte-fttr), 实际 $n —— 有包没编出来"
-          exit 1
+          # 镜像里到底有没有这些包，由 Verify firmware 的 manifest 校验负责。
+          # 这里只影响"能不能单独分发 apk"，不该把整条固件构建判死。
+          echo "::warning::只收到 $n/4 个用户态 apk，artifact 不完整"
         fi
 
     - name: Upload ZTE mesh/fttr apks
