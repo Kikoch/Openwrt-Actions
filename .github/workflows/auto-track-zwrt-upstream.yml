@@ -1,0 +1,93 @@
+# 上游 next 跟踪调度器（GitHub 原生，无本地依赖）
+#
+# GitHub 的 schedule 只读默认分支(main)的 workflow 文件。但本仓 main 上的
+# build-zwrt-g7615v2.yml 是旧 pin(2180cdb + 本地 slot 补丁)，真正的构建线在
+# verify-192-upstream(c22cbc，已删本地补丁)。因此这里只做「检测 + 派发」，
+# 不编译；实际构建仍走 verify-192-upstream 的 build-zwrt-g7615v2.yml。
+#
+# 状态文件 g7615v2.last-built-ref 存在 main，记录「已成功派发编译」的 SHA。
+# 每次调度：HEAD 与基线相同则跳过；不同则先推进基线(避免重复派发)，再 dispatch。
+# 基线推进用 [skip ci] 避免 commit 触发其它 workflow。
+#
+# cron 是 UTC。19:00 UTC = 北京时间次日 03:00。
+name: Auto-track ZWRT next (G7615V2)
+
+on:
+  schedule:
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: auto-track-zwrt-next
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Compare upstream next HEAD with baseline
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATE=g7615v2.last-built-ref
+          HEAD_SHA=$(gh api repos/fxfall/ZWRT/commits/next --jq '.sha')
+          BASE_SHA=$(tr -d '[:space:]' < "$STATE" 2>/dev/null || true)
+          echo "upstream_head=$HEAD_SHA"
+          echo "baseline=$BASE_SHA"
+          echo "head=$HEAD_SHA"  >> "$GITHUB_OUTPUT"
+          echo "base=$BASE_SHA"  >> "$GITHUB_OUTPUT"
+          if [ -n "$BASE_SHA" ] && [ "$HEAD_SHA" = "$BASE_SHA" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No upstream delta; skip dispatch."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Advance baseline
+        if: steps.check.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "${{ steps.check.outputs.head }}" > g7615v2.last-built-ref
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add g7615v2.last-built-ref
+          if git diff --cached --quiet; then
+            echo "Baseline already current."
+          else
+            git commit -m "chore: advance ZWRT next baseline to ${{ steps.check.outputs.head }} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Dispatch G7615V2 build on verify-192-upstream
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.check.outputs.head }}
+          BASE_SHA: ${{ steps.check.outputs.base }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$BASE_SHA" ]; then
+            echo "Upstream delta ${BASE_SHA:0:12}..${HEAD_SHA:0:12}:"
+            gh api "repos/fxfall/ZWRT/compare/${BASE_SHA}...${HEAD_SHA}" \
+              --jq '.commits[] | "\(.sha[0:12]) \(.commit.message | split("\n")[0])"' || true
+          fi
+          gh workflow run build-zwrt-g7615v2.yml \
+            --repo Kikoch/Openwrt-Actions \
+            --ref verify-192-upstream \
+            -f source_ref="$HEAD_SHA" \
+            -f wifi=mt76 \
+            -f skip_verify=no \
+            -f release=no
+          echo "Dispatched build for $HEAD_SHA"
