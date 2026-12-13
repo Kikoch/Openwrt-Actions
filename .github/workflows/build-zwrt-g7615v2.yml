@@ -145,7 +145,16 @@ env:
   # 2026-12-12 23:2x：切上游 next c22cbc0534 复测 #192。上游 efed59022b +
   #   c22cbc0534 已原生把 companion_lan_ndev 映射进 slot 4、让 status 优先显示
   #   lan1，并在用户态按 DT 排除内部导管 eth0 ⇒ 删除本地 §5 注入补丁。
-  REPO_REF: c22cbc0534af2a7041b5a161d2e45f1b765ec5ba
+  # 2026-12-13 23:1x：抬到 next c1c3b86b484b（c22cbc0534 之后 +22）。
+  #   关键动因：上游 2563fa1e / 5701950e 新增 zte-meshd 2.2.0 + luci-app-zte-mesh
+  #   与 zte-fttrd（本机只取 mesh，见 extra.config 段），c1c3b86b 再修 meshd
+  #   ucode 的 NUL 正则崩循环。c22cbc 里这些包目录根本不存在 —— 不抬 pin 就
+  #   defconfig 静默丢弃 CONFIG_PACKAGE_zte-meshd，产物层校验必然失败。
+  #   已 diff 确认本线三条断言的目标文件在 c22cbc..c1c3b86b 区间零改动：
+  #   zx279133-zte-g7615v2.dts / 732-*-sqm-pon-shaper-red-ctrl-q0.patch /
+  #   360-net-zx279133-npu-qos.patch / sqm-npu-policy/src/sqm_ctl_policy.c ⇒
+  #   §4 §5 §6 的断言与 LED BOM swap 锚点仍然成立。
+  REPO_REF: c1c3b86b484bf6c1946abaa8681b8415adf27d17
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -668,6 +677,40 @@ jobs:
     - name: Check space usage
       if: (!cancelled())
       run: df -hT
+
+    - name: Collect ZTE mesh apks
+      id: collect_apk
+      # bin/targets/*/*/packages 在下一步 Organize files 里会被整目录删除，所以先把
+      # 本线显式选进镜像的包拷到工作区 zwrt-mesh-apk/，作为独立 artifact 上传。
+      # 目的：不重刷也能把 zte-meshd / luci-app-zte-mesh 装到别的机器上（两者都是
+      # 纯用户态，无 kmod，不受 vermagic/ABI 限制）。不放进固件目录，避免
+      # Release 的 files: $FIRMWARE/* 通配把子目录一起喂进去。
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
+      run: |
+        set -eu
+        OUT="$GITHUB_WORKSPACE/zwrt-mesh-apk"
+        mkdir -p "$OUT"
+        n=0
+        for p in zte-meshd luci-app-zte-mesh; do
+          for f in openwrt/bin/targets/*/*/packages/${p}-*.apk; do
+            [ -e "$f" ] || continue
+            cp -v "$f" "$OUT/"
+            n=$((n + 1))
+          done
+        done
+        echo "collected $n apk(s)"
+        ls -l "$OUT"
+        if [ "$n" -lt 2 ]; then
+          echo "::error::期望 2 个 mesh apk(zte-meshd / luci-app-zte-mesh), 实际 $n —— 包没编出来"
+          exit 1
+        fi
+
+    - name: Upload ZTE mesh apks
+      uses: actions/upload-artifact@v5
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && steps.collect_apk.outcome == 'success' && !cancelled()
+      with:
+        name: ZWRT_G7615V2_mesh_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        path: ${{ github.workspace }}/zwrt-mesh-apk
 
     - name: Organize files
       id: organize
