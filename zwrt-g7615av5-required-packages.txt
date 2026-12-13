@@ -1,0 +1,89 @@
+# ZWRT ZXHN G7615AV5 构建的关键包清单 (产物层校验用)
+# 这些包必须出现在固件的 *.manifest 里, 否则 verify-firmware.sh 判定失败,
+# 不上传 artifact、不发布 Release。
+#
+# 只列"缺了就废"的包。可选件不要往这里塞 —— 会让校验变成噪音。
+
+# PON 全栈 (光口失效 = 这台机器失去意义)
+# 来源: ZTE_ONU_COMMON_PACKAGES (target/linux/zte/image/pon-onus.mk)
+kmod-zte-npu-pon
+kmod-zte-direct-ge
+zte-pon-tools
+luci-app-zte-pon
+
+# 2.5G lan1 companion switch (next 6c565e507b, 12-11 23:05 原生修复)
+# 上游按 OEM 固件反汇编确认 G7615AV5 与 G7615AV5 同构：2.5G lan1 经
+# SSP0→ZX279201 companion XMAC3/SerDes3，SoC XMAC0 仅作 10GBASE-R UNI57
+# conduit。由 433-mfd-zx279201.patch 提供驱动、zte_g7615av5.mk 的
+# DEVICE_PACKAGES 带入。缺此包 lan1 DTS 节点无驱动绑定 ⇒ 2.5G 口废。
+kmod-zte-zx279201
+
+# NPU 流表 / SQM (ZX279133 的 wire-speed fastpath 走这套)
+npu-qos
+sqm-npu-policy
+luci-app-zte-sqm
+
+# zte-core v3.0 拆包 (next 34ce6d0d 起)
+#   zte-core 退化成 ~8KiB execv shim（/usr/sbin/zte-core --list 可自检分派表），
+#   per-client 限速与 WAN/LAN 端口角色同步各自独立成包。
+#   三者都在 zx279133/target.mk 的 DEFAULT_PACKAGES 里，列进来只做产物层兜底。
+#   ⚠ zte-pond 不再是 zte-core 的软链 —— 由 zte-pon-tools 安装真实 ELF（下方已列）。
+zte-core
+zte-client-limits
+zte-wan-ports
+
+# zram (本次新增诉求: 512 MiB 机型靠它兜内存)
+# kmod-lib-lzo 不列 —— 它是 kmod-zram 的自动依赖, 且设备可能因后端不同而不装,
+# 列进来会让校验在换压缩后端时误判。
+kmod-zram
+zram-swap
+
+# Wi-Fi 原生 mt76 (上游 2026-12-10 起 G7615AV5 正式方案)
+# 0307fd3d 把 V2 profile 切 mac80211/mt76，bc411d59 退役 mtwifi 整包；
+# caldata 由 zte-wlan-caldata 从 "wlan" 分区提取 4 KiB（旧 zte-mtwifi-support
+# 提 192 KiB）。wpad-openssl 是 hostapd 本体，缺了开不出热点。
+# workflow 的 mt76 分支会把这一段动态换成下面四行，这里写新基线保持一致。
+kmod-mt7915e
+kmod-mt7916-firmware
+zte-wlan-caldata
+wpad-openssl
+
+# 代理: Prism (Mihomo 内核 + NPU TUN 直通, 本线方案)
+# 不列 mihomo —— 核心二进制由 Prism 运行时从 GitHub 拉, 不在固件 manifest 里。
+# 不列 kmod-zte-npu —— 它由 zx279133/target.mk 的 DEFAULT_PACKAGES 带入,
+#   且 PON 全栈已经依赖它, 列进来等于重复检查。
+luci-app-prism
+kmod-npu-tun
+kmod-nft-tproxy
+kmod-nft-socket
+nftables-json
+ip-full
+ca-bundle
+uclient-fetch
+
+# DDNS（DNSPod, 从 LsWrt 迁移; LsWrt service_name=dnspod.cn v1 API）
+# ddns-scripts-dnspod = ddns-scripts 主包子包(连字符无后缀), 装 dnspod.cn.json+update_dnspod_cn.sh。
+# ⚠ 不是 net/ddns-scripts_dnspod/ 独立目录(那个 PKG_NAME=ddns-scripts-dnspod-COM 针对 dnspod.com)。
+# 迁移脚本 §E 依赖。i18n 包不进校验清单(LUCI_LANG_zh_Hans 已开自动派生)。
+ddns-scripts
+ddns-scripts-dnspod
+luci-app-ddns
+
+# 闪存工具 (sysupgrade / ubiformat / nand 操作)
+mtd
+ubi-utils
+nand-utils
+
+# 基础系统 (LuCI + 防火墙, ZTE_ONU_COMMON_PACKAGES 带入)
+luci-base
+luci-mod-admin-full
+firewall4
+
+# USB/Wi-Fi 用户态与设备类驱动 (2026-12-06 补齐, 产物层必须能看到)
+usbutils
+kmod-fs-vfat
+kmod-fs-exfat
+kmod-usb-net-rtl8152
+kmod-usb-serial-ch341
+iw
+wireless-regdb
