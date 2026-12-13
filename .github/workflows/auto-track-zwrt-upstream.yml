@@ -1,16 +1,21 @@
 # 上游 next 跟踪调度器（GitHub 原生，无本地依赖）
 #
 # GitHub 的 schedule 只读默认分支(main)的 workflow 文件。但本仓 main 上的
-# build-zwrt-g7615v2.yml 是旧 pin(2180cdb + 本地 slot 补丁)，真正的构建线在
-# verify-192-upstream(c22cbc，已删本地补丁)。因此这里只做「检测 + 派发」，
-# 不编译；实际构建仍走 verify-192-upstream 的 build-zwrt-g7615v2.yml。
+# build-zwrt-g7615v2.yml 是旧 pin(2180cdb + 本地 slot 补丁)，真正的 V2 构建线在
+# verify-192-upstream(c22cbc，已删本地补丁)。因此这里只做「检测 + 三路派发」，
+# 不编译；实际构建仍走各设备自己的 workflow。
+#
+# 三台设备共用一个上游 HEAD 与一个基线文件：
+#   - G7615V2   -> verify-192-upstream / build-zwrt-g7615v2.yml (带本机 LED BOM swap 适配)
+#   - F7005MV3  -> main / build-zwrt-f7005mv3.yml (无 Wi-Fi，workflow 没有 wifi 输入，不要传)
+#   - G7615AV5  -> main / build-zwrt-g7615av5.yml (新建线，上游已实机验收)
 #
 # 状态文件 g7615v2.last-built-ref 存在 main，记录「已成功派发编译」的 SHA。
-# 每次调度：HEAD 与基线相同则跳过；不同则先推进基线(避免重复派发)，再 dispatch。
+# 每次调度：HEAD 与基线相同则跳过；不同则先推进基线(避免重复派发)，再派发三路。
 # 基线推进用 [skip ci] 避免 commit 触发其它 workflow。
 #
 # cron 是 UTC。19:00 UTC = 北京时间次日 03:00。
-name: Auto-track ZWRT next (G7615V2)
+name: Auto-track ZWRT next (3 devices)
 
 on:
   schedule:
@@ -71,7 +76,7 @@ jobs:
             git push origin HEAD:main
           fi
 
-      - name: Dispatch G7615V2 build on verify-192-upstream
+      - name: Dispatch 3 device builds
         if: steps.check.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,17 +84,33 @@ jobs:
           BASE_SHA: ${{ steps.check.outputs.base }}
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           if [ -n "$BASE_SHA" ]; then
             echo "Upstream delta ${BASE_SHA:0:12}..${HEAD_SHA:0:12}:"
             gh api "repos/fxfall/ZWRT/compare/${BASE_SHA}...${HEAD_SHA}" \
               --jq '.commits[] | "\(.sha[0:12]) \(.commit.message | split("\n")[0])"' || true
           fi
-          gh workflow run build-zwrt-g7615v2.yml \
-            --repo Kikoch/Openwrt-Actions \
-            --ref verify-192-upstream \
-            -f source_ref="$HEAD_SHA" \
-            -f wifi=mt76 \
-            -f skip_verify=no \
-            -f release=no
-          echo "Dispatched build for $HEAD_SHA"
+          FAILED=0
+          dispatch() {
+            WF="$1"; shift
+            if gh workflow run "$WF" "$@"; then
+              echo "OK: dispatched $WF"
+            else
+              echo "::error::派发失败: $WF"
+              FAILED=$((FAILED + 1))
+            fi
+          }
+          # V2: 走 verify-192-upstream 的本地适配线
+          dispatch build-zwrt-g7615v2.yml \
+            --repo Kikoch/Openwrt-Actions --ref verify-192-upstream \
+            -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=no
+          # F7005MV3: 无 Wi-Fi，workflow 没有 wifi 输入，传了会报错
+          dispatch build-zwrt-f7005mv3.yml \
+            --repo Kikoch/Openwrt-Actions --ref main \
+            -f source_ref="$HEAD_SHA" -f skip_verify=no -f release=no
+          # G7615AV5: 新建线，默认 mt76
+          dispatch build-zwrt-g7615av5.yml \
+            --repo Kikoch/Openwrt-Actions --ref main \
+            -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=no
+          echo "dispatch failures=$FAILED"
+          [ "$FAILED" -eq 0 ] || exit 1
