@@ -142,12 +142,19 @@ env:
   #   &nppt 改 eth0，板级 mk 加 kmod-zte-zx279201。⇒ 删掉 KIKOCH-LAN1-PHY-RST
   #   注入（上游已有同一 reset-gpios，避免双注入），改为校验上游修复存在（§4）。
   #   另含 mxl-gpy 延后 SGMII(Fix #187)、ME84 PON(Fix #181)、SQM per-client(PR#186)。
-  # 2026-12-12 11:3x 起本地补 SQM slot 缺口（不改 REPO_REF）：companion 重构后
-  #   lan1 注册为 companion_lan_ndev，360-npu-qos.patch 的 zx279133_qos_slot()
-  #   不认它 ⇒ sqm-npu-ctl SET_SCHED 报 "lan sched lan1 failed: Not supported"
-  #   ⇒ enabled=0。431 patch 明确 companion 用户口走 SSCH port-4（2.2G pacing），
-  #   故在 Apply board patches 里把它映射进 slot 4（见 §5）。
-  REPO_REF: 2180cdb82c28ff2ef2654cc4e7cfa3886fae2000
+  # 2026-12-12 23:2x：切上游 next c22cbc0534 复测 #192。上游 efed59022b +
+  #   c22cbc0534 已原生把 companion_lan_ndev 映射进 slot 4、让 status 优先显示
+  #   lan1，并在用户态按 DT 排除内部导管 eth0 ⇒ 删除本地 §5 注入补丁。
+  # 2026-12-13 23:1x：抬到 next c1c3b86b484b（c22cbc0534 之后 +22）。
+  #   关键动因：上游 2563fa1e / 5701950e 新增 zte-meshd 2.2.0 + luci-app-zte-mesh
+  #   与 zte-fttrd（本机只取 mesh，见 extra.config 段），c1c3b86b 再修 meshd
+  #   ucode 的 NUL 正则崩循环。c22cbc 里这些包目录根本不存在 —— 不抬 pin 就
+  #   defconfig 静默丢弃 CONFIG_PACKAGE_zte-meshd，产物层校验必然失败。
+  #   已 diff 确认本线三条断言的目标文件在 c22cbc..c1c3b86b 区间零改动：
+  #   zx279133-zte-g7615v2.dts / 732-*-sqm-pon-shaper-red-ctrl-q0.patch /
+  #   360-net-zx279133-npu-qos.patch / sqm-npu-policy/src/sqm_ctl_policy.c ⇒
+  #   §4 §5 §6 的断言与 LED BOM swap 锚点仍然成立。
+  REPO_REF: c1c3b86b484bf6c1946abaa8681b8415adf27d17
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -381,38 +388,21 @@ jobs:
         grep -q 'label = "eth0";' "$DTS" || { echo "FATAL: nppt eth0 conduit label missing"; exit 1; }
         echo "[4] DTS: upstream native lan1 fix present (GPIO16 reset + ZX279201 companion + UNI57 conduit)"
 
-        # --- 5) SQM SSCH slot 映射：companion lan1 (ZX279201 XMAC3) -> slot 4 ---
-        # 2180cdb 把 2.5G lan1 改挂 companion XMAC3，注册为 companion_lan_ndev
-        # （730 patch），但内核 360-npu-qos.patch 的 zx279133_qos_slot() 只认
-        # pon/eth/lan/phys_ports ⇒ lan1 返回 -EOPNOTSUPP，用户态
-        # sqm_ctl_policy.c:1193 的 SET_SCHED 失败 ⇒ sqm-npu enabled=0。
-        # 431 patch 明确 companion 用户口走 SSCH port-4（2.2 Gb/s pacing），
-        # 故把 companion_lan_ndev 映射到 slot 4（与 lan_ndev 同槽）。
-        # 只改 patch 的 "+" 行且行数不变，hunk header 无需重算；上游若自行修复
-        # 导致锚点变化会 FATAL，提醒维护者删掉本段。
+        # --- 5) 核验上游 #192 原生修复（不再注入本地 slot 补丁） ---
+        # efed59022b 在 732-qos patch 内把 companion_lan_ndev 映射进 slot 4，
+        # 并让 qos_slot_ndev(4) 优先返回 lan1；c22cbc0534 在用户态按 DT
+        # 排除内部导管 eth0。这里只做存在性断言，任何漂移直接 FATAL。
         QOSPATCH=target/linux/zte/patches-7.3/360-net-zx279133-npu-qos.patch
-        test -f "$QOSPATCH" || { echo "FATAL: $QOSPATCH missing"; exit 1; }
-        python3 - "$QOSPATCH" <<'PY'
-        import sys
-
-        p = sys.argv[1]
-        s = open(p, encoding='utf-8').read()
-        repls = [
-            ("+\tif (dev == eth->lan_ndev)\n",
-             "+\tif (dev == eth->lan_ndev || dev == rcu_access_pointer(eth->companion_lan_ndev))\n"),
-            ("+\tif (slot == 4U && eth->lan_ndev)\n+\t\treturn eth->lan_ndev;\n",
-             "+\tif (slot == 4U && (eth->lan_ndev || rcu_access_pointer(eth->companion_lan_ndev)))\n"
-             "+\t\treturn eth->lan_ndev ? eth->lan_ndev : rcu_access_pointer(eth->companion_lan_ndev);\n"),
-        ]
-        for old, new in repls:
-            n = s.count(old)
-            if n != 1:
-                sys.exit("FATAL: %s: expected 1 anchor, got %d: %r" % (p, n, old[:60]))
-            s = s.replace(old, new, 1)
-        open(p, 'w', encoding='utf-8').write(s)
-        PY
-        grep -q 'rcu_access_pointer(eth->companion_lan_ndev)' "$QOSPATCH" || { echo "FATAL: companion slot mapping not applied"; exit 1; }
-        echo "[5] SQM: companion lan1 mapped to SSCH slot 4 in zx279133_qos_slot()"
+        UPSTREAM_QOS=target/linux/zte/patches-7.3/732-net-zx279133-sqm-pon-shaper-red-ctrl-q0.patch
+        SQMCTL=package/zte/sqm-npu-policy/src/sqm_ctl_policy.c
+        test -f "$QOSPATCH" && test -f "$UPSTREAM_QOS" && test -f "$SQMCTL" || { echo "FATAL: #192 patch files missing"; exit 1; }
+        grep -q 'dev == rcu_access_pointer(eth->companion_lan_ndev)' "$UPSTREAM_QOS" || { echo "FATAL: upstream slot4 mapping missing"; exit 1; }
+        grep -q 'return c_lan' "$UPSTREAM_QOS" || { echo "FATAL: upstream slot4 display priority missing"; exit 1; }
+        grep -q 'sqm_is_companion_conduit' "$SQMCTL" || { echo "FATAL: upstream eth0 conduit filter missing"; exit 1; }
+        if grep -q 'rcu_access_pointer(eth->companion_lan_ndev)' "$QOSPATCH"; then
+          echo "FATAL: local #192 slot patch still present; remove it"; exit 1
+        fi
+        echo "[5] upstream #192 fix verified; local slot patch absent"
 
         # --- 6) 面板 LED swap：BOM 批次把 power/wlan 丝印与 GPIO 接反 ---
         # 上游 DTS 头注释明确 "some BOM batches swap the power/wlan silkscreen
@@ -449,6 +439,22 @@ jobs:
         PY
         grep -q 'function = LED_FUNCTION_POWER;' "$DTS" || { echo "FATAL: led_power node gone"; exit 1; }
         echo "[6] G7615V2 BOM swap 批次 LED 丝印对齐完成"
+
+        # --- 7) 下行 FTTR 光口：ZX279201 mini-OLT + UX3326 BoB ---
+        # 上游 DTS 头注释已确认本机硬件存在下行光口（"FTTR downstream optical
+        # port (ZX279201 mini-OLT + UX3326 BoB with bob_ux3326.bin on I2C1
+        # p0-8/p0-9 & reset ZX279201 GPIO 6)"），但代码里五处一条没写：
+        #   zte,companion-fttr    -> fttr0（UNI56 用户数据口）不建
+        #   zte,companion-miniolt -> mini-olt（0x0701 OMCI 通道）不建
+        #   zte,miniolt-enable    -> miniolt_power 写入 -ENODEV，PON SerDes 不启
+        #   zte,fttr-i2c + node   -> zte-fttrd 解析不到 UX3326 的总线号
+        #   ux3326-reset-gpios    -> 硬复位无从下发（还需 gpio-controller）
+        # 现网只读实测（2026-12-14）：PPU 已 arm "UNI57 + FTTR UNI56"，
+        # innerport_status=0x3 / innerport_xmac0_link=1 ⇒ SoC 侧数据面就绪。
+        # 实现在 scripts/patch-g7615v2-fttr.py：幂等，锚点漂移直接 FATAL，
+        # 写法沿用同源 G7615AV5（已量产）的 i2c-gpio + UNI56 同构接线。
+        python3 "$GITHUB_WORKSPACE/scripts/patch-g7615v2-fttr.py" "$DTS"
+        echo "[7] DTS: downstream FTTR wired (fttr0/UNI56 + mini-OLT/0x0701 + UX3326)"
 
     - name: Prepare config (extra.config -> .config -> defconfig)
       shell: bash
@@ -687,6 +693,50 @@ jobs:
     - name: Check space usage
       if: (!cancelled())
       run: df -hT
+
+    - name: Collect ZTE mesh/fttr apks
+      id: collect_apk
+      # bin/targets/*/*/packages 在下一步 Organize files 里会被整目录删除，所以先把
+      # 本线显式选进镜像的包拷到工作区 zwrt-mesh-apk/，作为独立 artifact 上传。
+      # 目的：不重刷也能把 zte-meshd / zte-fttrd / 两个 LuCI 前端装到别的机器上
+      # （都是纯用户态，无 kmod，不受 vermagic/ABI 限制）。kmod-i2c-gpio 是
+      # zte-fttrd 的硬依赖，顺手一起带上，避免目标机临时装不上；它受 vermagic
+      # 限制，只能装在同源内核上，这点写在 artifact 里靠文件名自明。
+      # 不放进固件目录，避免 Release 的 files: $FIRMWARE/* 通配把子目录一起喂进去。
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
+      run: |
+        set -eu
+        OUT="$GITHUB_WORKSPACE/zwrt-mesh-apk"
+        mkdir -p "$OUT"
+        n=0
+        want="zte-meshd luci-app-zte-mesh zte-fttrd luci-app-zte-fttr"
+        for p in $want kmod-i2c-gpio; do
+          # 包产物不止一个目录：package/zte/* 属 base feed，apk 落在
+          # bin/packages/<arch>/<feed>/；kmod-* 属内核树，落在
+          # bin/targets/<target>/<subtarget>/packages/。只认后者会一个都搜不到
+          # （2026-12-14 实测：V2 只捞到 kmod-i2c-gpio，四个用户态包全漏）。
+          f=$(find openwrt/bin -type f -name "${p}-*.apk" 2>/dev/null | sort | sed -n '1p')
+          if [ -z "$f" ]; then
+            echo "::warning::openwrt/bin 下找不到 ${p}-*.apk"
+            continue
+          fi
+          cp -v "$f" "$OUT/"
+          case " $want " in *" $p "*) n=$((n + 1)) ;; esac
+        done
+        echo "collected $n/4 userspace apk(s)"
+        ls -l "$OUT"
+        if [ "$n" -lt 4 ]; then
+          # 镜像里到底有没有这些包，由 Verify firmware 的 manifest 校验负责。
+          # 这里只影响"能不能单独分发 apk"，不该把整条固件构建判死。
+          echo "::warning::只收到 $n/4 个用户态 apk，artifact 不完整"
+        fi
+
+    - name: Upload ZTE mesh/fttr apks
+      uses: actions/upload-artifact@v5
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && steps.collect_apk.outcome == 'success' && !cancelled()
+      with:
+        name: ZWRT_G7615V2_mesh_fttr_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        path: ${{ github.workspace }}/zwrt-mesh-apk
 
     - name: Organize files
       id: organize
