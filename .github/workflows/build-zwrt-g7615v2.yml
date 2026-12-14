@@ -440,6 +440,22 @@ jobs:
         grep -q 'function = LED_FUNCTION_POWER;' "$DTS" || { echo "FATAL: led_power node gone"; exit 1; }
         echo "[6] G7615V2 BOM swap 批次 LED 丝印对齐完成"
 
+        # --- 7) 下行 FTTR 光口：ZX279201 mini-OLT + UX3326 BoB ---
+        # 上游 DTS 头注释已确认本机硬件存在下行光口（"FTTR downstream optical
+        # port (ZX279201 mini-OLT + UX3326 BoB with bob_ux3326.bin on I2C1
+        # p0-8/p0-9 & reset ZX279201 GPIO 6)"），但代码里五处一条没写：
+        #   zte,companion-fttr    -> fttr0（UNI56 用户数据口）不建
+        #   zte,companion-miniolt -> mini-olt（0x0701 OMCI 通道）不建
+        #   zte,miniolt-enable    -> miniolt_power 写入 -ENODEV，PON SerDes 不启
+        #   zte,fttr-i2c + node   -> zte-fttrd 解析不到 UX3326 的总线号
+        #   ux3326-reset-gpios    -> 硬复位无从下发（还需 gpio-controller）
+        # 现网只读实测（2026-12-14）：PPU 已 arm "UNI57 + FTTR UNI56"，
+        # innerport_status=0x3 / innerport_xmac0_link=1 ⇒ SoC 侧数据面就绪。
+        # 实现在 scripts/patch-g7615v2-fttr.py：幂等，锚点漂移直接 FATAL，
+        # 写法沿用同源 G7615AV5（已量产）的 i2c-gpio + UNI56 同构接线。
+        python3 "$GITHUB_WORKSPACE/scripts/patch-g7615v2-fttr.py" "$DTS"
+        echo "[7] DTS: downstream FTTR wired (fttr0/UNI56 + mini-OLT/0x0701 + UX3326)"
+
     - name: Prepare config (extra.config -> .config -> defconfig)
       shell: bash
       env:

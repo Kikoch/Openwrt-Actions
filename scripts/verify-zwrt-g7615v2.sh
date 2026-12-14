@@ -94,6 +94,20 @@ if p != '6' or w != '13':
 print('  ✓ LED swap: power=gpio1.6(丝印电源) wlan=gpio1.13(丝印WLAN)')
 PY
   [ "$?" -eq 0 ] || FAIL=1
+
+  # 下行 FTTR 接线（编译期 §7 注入）：缺任一项 ⇒ 内核不建 fttr0 / mini-olt，
+  # 或 zte-fttrd 解析不到 UX3326 总线 / miniolt_power 返回 -ENODEV。
+  # 断言的是 build_dir 的实际副本，注入脚本静默失效能在这里被抓住。
+  for want in 'fttr_i2c: i2c-fttr-bob {' \
+              'fttr_i2c_pins: fttr-i2c-pins {' \
+              'zte,miniolt-enable;' \
+              'zte,fttr-i2c = <&fttr_i2c>;' \
+              'ux3326-reset-gpios = <&zx279201 6 GPIO_ACTIVE_LOW>;' \
+              'zte,companion-miniolt;' \
+              'zte,companion-fttr;'; do
+    grep -qF "$want" "$DTS" || fail "DTS 缺 FTTR 接线: $want（下行光口不会工作）"
+  done
+  echo "  ✓ 下行 FTTR 接线: fttr0/UNI56 + mini-OLT/0x0701 + UX3326 i2c"
 fi
 
 # ---------------------------------------------------------------
