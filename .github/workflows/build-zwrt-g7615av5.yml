@@ -146,7 +146,11 @@ env:
   #   崩循环修复）。AV5 profile 的 DEVICE_PACKAGES 本来就带 zte-meshd /
   #   luci-app-zte-mesh，但 pin 停在 f6aaaf3 时包目录还不存在 —— 自动跟踪
   #   dispatch 会传 source_ref 覆盖，因此只有手动/推送构建才踩这个坑。
-  REPO_REF: c1c3b86b484bf6c1946abaa8681b8415adf27d17
+  # pin 说明（2026-12-14 Lead 统一）：三线必须同 pin，否则「除 Wi-Fi/FTTR 外包集合逐项一致」
+  # 的对账前提失效。此次统一抬到 next af95d23c（atom 2026-12-14T05:50:14Z），
+  # 与 zwrt-next.last-built-ref 同为该 HEAD；auto-track 每次调度会继续把基线推到届时 HEAD，
+  # 手动 Run 请显式传 source_ref，否则编到本 pin。
+  REPO_REF: 78e5fc46621810b202eeb6c47ecd5113c77684b6
   CONFIG_FILE: zwrt-g7615av5-extra.config
   REQUIRED_PKGS: zwrt-g7615av5-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -520,30 +524,50 @@ jobs:
         echo "DEVICE_NAME=$DEVICE_OUT" >> $GITHUB_ENV
         echo "FILE_DATE=$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
 
-    - name: Verify firmware (产物层校验)
+    - name: Verify firmware (源码层 + 产物层校验)
       id: verify
       if: github.event.inputs.skip_verify != 'yes'
-      shell: bash
+      env:
+        SRC_DIR: openwrt
+        EXPECT_PROFILE: ${{ env.EXPECT_PROFILE }}
+        EXPECT_BOARD: ${{ env.EXPECT_BOARD }}
+        REQUIRED_PKGS: zwrt-g7615av5-required-packages.txt
+        # 标准 kmod-tun 常驻禁用：它与 kmod-npu-tun 互斥，进产物就说明
+        # Prism 的 TUN 数据面退化成软转发（详见 extra.config §代理）。
+        # 共用脚本用 "^pkg " 行首精确匹配，不会误伤 kmod-npu-tun。
+        FORBID_PKGS: kmod-tun
+        SOURCE_URL: ${{ env.REPO_URL }}
+        SOURCE_REF: ${{ env.SOURCE_REF }}
+      # 取舍：这里改为委托 scripts/verify-zwrt-g7615av5.sh，不再内联校验。
+      # 理由（原先内联的 9 个包清单是硬编码的第二份真相）：
+      #   1. 本线现在多了 mesh + FTTR 四个包，内联清单必然与
+      #      zwrt-g7615av5-required-packages.txt 漂移，只能靠人记得同步；
+      #   2. AV5 的 mesh/FTTR 需要**源码层**断言（board.mk DEVICE_PACKAGES /
+      #      包目录存在 / DTS 的 zte,companion-fttr 与 zte,miniolt-enable），
+      #      内联 run 里做这些会让 YAML 里塞一大段 grep；
+      #   3. 该脚本本身不读 .config 之外的状态，源码层断言失败即 exit 1，
+      #      不进共用产物校验 —— fail-fast 语义与原内联版本一致；
+      #   4. scripts/verify-zwrt-g7615av5.sh 已列在 on.push.paths（第 82 行），
+      #      改校验逻辑会自己触发本线构建，不会漏跑。
       run: |
         set -euo pipefail
-        BIN=$(find openwrt/bin/targets -maxdepth 2 -type d -name 'zx279133' | head -1)
-        [ -n "$BIN" ] || { echo "FATAL: 找不到 bin/targets 产物目录"; exit 1; }
-        echo "BIN=$BIN"
-        ls -lh "$BIN"/*.bin "$BIN"/*.itb 2>/dev/null || true
-        # G7615AV5 首刷链路同样依赖 initramfs.itb，两个产物缺一不可
-        find "$BIN" -maxdepth 1 -type f -name '*g7615av5*squashfs-sysupgrade.bin' | grep -q . \
-          || { echo "FATAL: 缺 g7615av5 squashfs-sysupgrade.bin"; exit 1; }
-        find "$BIN" -maxdepth 1 -type f -name '*g7615av5*initramfs.itb' | grep -q . \
-          || { echo "FATAL: 缺 g7615av5 initramfs.itb"; exit 1; }
-        MANIFEST=$(find "$BIN" -maxdepth 1 -name '*.manifest' | head -1)
-        [ -n "$MANIFEST" ] || { echo "FATAL: 缺 manifest"; exit 1; }
-        # 只卡"缺了就废"的包，与 required-packages.txt 同口径
-        for p in kmod-zte-npu-pon kmod-zte-zx279201 zte-pon-tools \
-                 kmod-npu-tun luci-app-prism wpad-openssl kmod-mt7915e \
-                 zte-wlan-caldata npu-qos; do
-          grep -q "^$p " "$MANIFEST" || { echo "FATAL: manifest 缺包 $p"; exit 1; }
-        done
-        echo "G7615AV5 产物校验通过"
+        # 按 wifi 选择剔除/替换无线栈条目。wifi=none 时产物里本来就没有
+        # mt76，拿 mt76 的清单去卡必然失败（与 V2 线同一处理）。
+        WIFI="${WIFI_CHOICE:-mt76}"
+        case "$WIFI" in
+          mt76)
+            grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|luci-app-zte-mtwifi' \
+              "$REQUIRED_PKGS" > /tmp/req.txt ;;
+          none)
+            grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-wlan-caldata|wpad-openssl' \
+              "$REQUIRED_PKGS" > /tmp/req.txt ;;
+          *)
+            echo "FATAL: 未知 WIFI_CHOICE '$WIFI'" >&2; exit 1 ;;
+        esac
+        echo "=== 生效版必需包 ($WIFI) ==="
+        grep -vE '^#|^$' /tmp/req.txt | tr '\n' ' '; echo
+        export REQUIRED_PKGS=/tmp/req.txt
+        bash scripts/verify-zwrt-g7615av5.sh
 
     - name: Check space usage
       if: (!cancelled())

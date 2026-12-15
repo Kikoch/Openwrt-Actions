@@ -103,7 +103,67 @@ else
 fi
 
 # ---------------------------------------------------------------
-# 2b. 源码层: Prism 与 NPU TUN 的绑定关系（上游改动会破坏加速路径）
+# 2b. 源码层: Mesh 包存在 + 必检清单口径一致
+#
+# 三条 ZWRT 线统一选入 zte-meshd / luci-app-zte-mesh（上游 2563fa1e）。
+# F7005MV3 的 profile 定义在 image/pon-onus.mk 里、继承
+# Device/zte-xgpon-onu-nand-ubi，DEVICE_PACKAGES **不含**这两个包，
+# 所以只能由 zwrt-f7005mv3-extra.config 显式带入。
+# 本机 wifi=0：zte-meshd 的依赖是纯用户态（wifi-scripts / iwinfo /
+# libubox / libubus / libblobmsg-json / ucode + ucode-mod-*），
+# 不含 kmod、不拉 wpad、不拉 backports（wifi-scripts 只依赖 netifd 与
+# ucode-mod-{nl80211,rtnl,ubus,uci,digest}），不会破坏下面的 Wi-Fi
+# 反向断言。选入它的唯一目的是三线包集合可逐项对账。
+# ---------------------------------------------------------------
+MESHD_MK="$SRC/package/zte/zte-meshd/Makefile"
+LUCI_MESH_MK="$SRC/package/zte/luci-app-zte-mesh/Makefile"
+if [ -f "$MESHD_MK" ]; then
+  echo "  ✓ package/zte/zte-meshd/Makefile 存在"
+else
+  fail "找不到 $MESHD_MK —— 上游 pin 可能回退了, zte-meshd 将进不了镜像"
+fi
+if [ -f "$LUCI_MESH_MK" ]; then
+  echo "  ✓ package/zte/luci-app-zte-mesh/Makefile 存在"
+else
+  fail "找不到 $LUCI_MESH_MK —— luci-app-zte-mesh 源码缺失"
+fi
+
+# 必检清单与源码/配置的口径一致性：清单里必须有这两个包
+REQ="${REQUIRED_PKGS:-}"
+if [ -n "$REQ" ] && [ -f "$REQ" ]; then
+  for pkg in zte-meshd luci-app-zte-mesh; do
+    grep -qx "$pkg" "$REQ" \
+      || fail "必检清单 $REQ 里没有 $pkg —— 配置选了但清单不校验, mesh 会悄悄丢"
+  done
+  echo "  ✓ 必检清单含 zte-meshd / luci-app-zte-mesh"
+else
+  echo "WARN: 未传入可读的 REQUIRED_PKGS(\$REQ='${REQ}'), 跳过清单一致性断言"
+fi
+
+# ---------------------------------------------------------------
+# 2c. 源码层: 无 FTTR（本机没有 companion 下联光口）
+#
+# F7005MV3 的 DTS 里既没有 zx279201 companion 节点，也没有 UX3326 BoB，
+# 更没有任何 companion-fttr/fttr-i2c/miniolt 标记（三机型 grep 对照见
+# 交付报告）。zte-fttrd 的 DEPENDS 是 @TARGET_zte + kmod-zte-zx279201，
+# 只检查"ZX279133 系"，不检查板级节点 —— 若被选中会拉起一个无硬件后端
+# 的 daemon, 还会把 kmod-zte-zx279201 拖进来（本机没有 companion 交换
+# 芯片, 这个 kmod 只是白占闪存）。所以这里做反向断言。
+# ---------------------------------------------------------------
+F7_DTS="$SRC/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts"
+if [ -f "$F7_DTS" ]; then
+  for node in zte,companion-fttr zte,fttr-i2c ux3326-reset-gpios zte,miniolt-enable zte,companion-port; do
+    if grep -qF "$node" "$F7_DTS"; then
+      fail "F7005MV3 的 DTS 里出现 '$node' —— 本机没有 ZX279201 companion/UX3326, 板级描述被改错了"
+    fi
+  done
+  echo "  ✓ F7005MV3 DTS 无 companion/FTTR 节点"
+else
+  echo "WARN: 未找到 $F7_DTS, 跳过无 FTTR 节点断言"
+fi
+
+# ---------------------------------------------------------------
+# 2d. 源码层: Prism 与 NPU TUN 的绑定关系（上游改动会破坏加速路径）
 # ---------------------------------------------------------------
 PRISM_MK="$SRC/package/fxfall/luci-app-prism/Makefile"
 if [ -f "$PRISM_MK" ]; then
@@ -136,11 +196,19 @@ fi
 # ---------------------------------------------------------------
 if [ -f "$SRC/.config" ]; then
   echo "=== Wi-Fi 应为空（本机无射频）==="
+  # 覆盖面按"组件族"列全，任一 =y 都判死：
+  #   闭源 mtwifi 栈: kmod-zte-mt7916-mtwifi / zte-mtwifi-support /
+  #                   luci-app-zte-mtwifi（三者常一起被选中）
+  #   原生 mt76 栈  : kmod-mt7915e / kmod-mt7916-firmware / zte-wlan-caldata
+  #   完整 hostapd : wpad-openssl / wpad-mbedtls / wpad-wolfssl
+  #   精简 hostapd : wpad-basic-mbedtls / wpad-basic-wolfssl
   for sym in \
     PACKAGE_kmod-zte-mt7916-mtwifi \
     PACKAGE_zte-mtwifi-support \
+    PACKAGE_luci-app-zte-mtwifi \
     PACKAGE_kmod-mt7915e \
     PACKAGE_kmod-mt7916-firmware \
+    PACKAGE_zte-wlan-caldata \
     PACKAGE_wpad-openssl \
     PACKAGE_wpad-basic-mbedtls \
     PACKAGE_wpad-basic-wolfssl \
@@ -163,6 +231,19 @@ if [ -f "$SRC/.config" ]; then
   else
     echo "=== Wi-Fi 断言失败，见上方 FATAL ==="
   fi
+
+  # Mesh 正向 / FTTR 反向（配置层，与 G7615V2 同口径）。
+  # 本机 profile 不带 mesh，全靠 extra.config；FTTR 则是本机完全没有的硬件。
+  for mesh_pkg in zte-meshd luci-app-zte-mesh; do
+    grep -qx "CONFIG_PACKAGE_${mesh_pkg}=y" "$SRC/.config" \
+      || fail "CONFIG_PACKAGE_${mesh_pkg} 不是 =y —— 本机 profile 不带 mesh, 全靠 extra.config 显式带入"
+  done
+  for fttr_pkg in zte-fttrd luci-app-zte-fttr; do
+    if grep -qx "CONFIG_PACKAGE_${fttr_pkg}=y" "$SRC/.config"; then
+      fail "CONFIG_PACKAGE_${fttr_pkg}=y —— 本机无 ZX279201 companion / UX3326 下联光口, 不装 FTTR"
+    fi
+  done
+  echo "=== Mesh 选入 / FTTR 排除 (配置层) ✓ ==="
 
   if ! grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' "$SRC/.config"; then
     fail "CONFIG_TARGET_ROOTFS_INITRAMFS 未开 —— 没有 initramfs.itb, 首刷流程第一步就断"

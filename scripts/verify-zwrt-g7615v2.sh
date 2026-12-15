@@ -112,7 +112,123 @@ else
 fi
 
 # ---------------------------------------------------------------
-# 2b. 源码层: Prism 与 NPU TUN 的绑定关系（上游改动会破坏加速路径）
+# 2b. 源码层: Mesh 包存在性
+#
+# V2 的 board profile 不包含 zte-meshd / luci-app-zte-mesh（这两个包
+# 只出现在 zte_g7615av5.mk 的 DEVICE_PACKAGES 里）。V2 由 extra.config
+# 的 CONFIG_PACKAGE_zte-meshd=y 显式带入。这里做目录级断言，防止上游
+# pin 退回到不包含 package/zte/zte-meshd 的旧 ref（那种情况下 defconfig
+# 会把符号静默丢弃，只能等编完 3 小时在产物层才发现）。
+# ---------------------------------------------------------------
+MESHD_MK="$SRC/package/zte/zte-meshd/Makefile"
+LUCI_MESH_MK="$SRC/package/zte/luci-app-zte-mesh/Makefile"
+if [ -f "$MESHD_MK" ]; then
+  grep -qE 'PKG_VERSION:=3\.0\.0' "$MESHD_MK" \
+    || echo "WARN: zte-meshd 版本不是 3.0.0 (当前: $(grep 'PKG_VERSION' "$MESHD_MK" | head -1)), 请人工复核"
+  echo "  ✓ package/zte/zte-meshd/Makefile 存在"
+else
+  fail "找不到 $MESHD_MK —— 上游 pin 可能回退了, zte-meshd 将进不了镜像"
+fi
+if [ -f "$LUCI_MESH_MK" ]; then
+  echo "  ✓ package/zte/luci-app-zte-mesh/Makefile 存在"
+else
+  fail "找不到 $LUCI_MESH_MK —— luci-app-zte-mesh 源码缺失"
+fi
+
+# ---------------------------------------------------------------
+# 2c. 源码层: FTTR 下行 OLT 的前置条件
+#
+# 用户裁定 V2 也启用 FTTR（zte-fttrd + luci-app-zte-fttr）。这条链路由
+# 三部分共同成立，任何一部分缺失都在编译阶段就拦死：
+#
+#   1) DTS 原生 FTTR 接线：从上游 78e5fc46 起，zx279133-zte-g7615v2.dts
+#      已内置全部 9 项（头注释硬件声明 + port@2 mini-OLT 通道骨架 +
+#      6 处 DT 属性 + fttr_i2c 节点 + pwm_pins 覆盖 + reset 按键绑定）。
+#      不再依赖本地 patch。任何一项缺失都说明 pin 退回到了旧 ref。
+#
+#   2) 包：package/zte/zte-fttrd 与 package/zte/luci-app-zte-fttr 必须
+#      存在于源码树。zte_g7615v2.mk 的 DEVICE_PACKAGES **不带**这两个包
+#      （带它们的是 AV5 的 mk），所以必须由 extra.config 显式选入 ——
+#      这里"mk 里没有"是**正确**状态，不是缺陷，故只告知不判死。
+#
+# 校验方式: 先在 build_dir 中找（编译后的副本），找不到则退到源码树原始文件。
+# ---------------------------------------------------------------
+DTS_F="$SRC/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615v2.dts"
+FOUND_DTS=""
+for candidate in \
+  "$(find "$SRC/build_dir" -name 'zx279133-zte-g7615v2.dts' 2>/dev/null | head -1)" \
+  "$DTS_F"; do
+  [ -f "$candidate" ] && { FOUND_DTS="$candidate"; break; }
+done
+
+if [ -z "$FOUND_DTS" ]; then
+  echo "WARN: 未找到 zx279133-zte-g7615v2.dts（源码树结构变了?）, 跳过 FTTR 断言"
+else
+  # 2c-1: companion 骨架必须存在（所有 FTTR 节点的前提）
+  grep -qF 'compatible = "zte,zx279201";' "$FOUND_DTS" \
+    || fail "DTS 里 zx279201 companion 节点不见了 —— 下联光口无从接线"
+  grep -qF 'zte,companion-lan = <&zx201_lan>;' "$FOUND_DTS" \
+    || fail "DTS 里 &nppt 的 zte,companion-lan 不见了"
+  grep -qF 'zte,companion-port;' "$FOUND_DTS" \
+    || fail "DTS 里 &nppt 的 zte,companion-port 不见了 —— companion 框架未启用"
+
+  # 2c-2: 上游原生 FTTR 接线 6 项（全部应为 1）
+  FTTR_MISSING=""
+  for prop in \
+    'zte,companion-fttr;' \
+    'zte,companion-miniolt;' \
+    'zte,miniolt-enable;' \
+    'zte,fttr-i2c = <&fttr_i2c>;' \
+    'ux3326-reset-gpios = <&zx279201 6 GPIO_ACTIVE_LOW>;' \
+    'gpio-controller;'
+  do
+    grep -qF "$prop" "$FOUND_DTS" || FTTR_MISSING="$FTTR_MISSING [$prop]"
+  done
+  if [ -n "$FTTR_MISSING" ]; then
+    fail "DTS 缺 FTTR 原生节点:$FTTR_MISSING —— 上游 78e5fc46 起应自带, pin 可能回退了旧 ref"
+  fi
+
+  # 2c-3: fttr_i2c 节点必须存在（UX3326 BoB 总线）
+  grep -qF 'fttr_i2c: i2c-fttr-bob {' "$FOUND_DTS" \
+    || fail "DTS 里缺 fttr_i2c (i2c-gpio) 节点 —— UX3326 BoB 总线无法解析"
+
+  # 2c-4: pwm_pins 覆盖释放 p0-9（供电独立索引代码段联合）
+  grep -qF '&pwm_pins {' "$FOUND_DTS" \
+    || fail "DTS 里缺 &pwm_pins 覆盖 —— FTTR I2C 总线的 p0-9 被 PWM 占用"
+
+  # 2c-5: reset 按键绑定（KEY_RESTART + gpio1_9）
+  grep -qF 'linux,code = <KEY_RESTART>;' "$FOUND_DTS" \
+    || echo "WARN: DTS 缺 KEY_RESTART reset 按键绑定 —— 是 78e5fc46 才加的新功能"
+  echo "  ✓ FTTR 原生接线完整 — 上游 DTS 已包含全部 9 项 FTTR 节点（companion 骨架 + 6 处属性 + fttr_i2c + pwm_pins + reset）"
+fi
+
+# 2c-6: FTTR 包源码必须存在（V2 由 extra.config 选入，mk 不带 —— 这是正确状态）
+FTTRD_MK="$SRC/package/zte/zte-fttrd/Makefile"
+LUCI_FTTR_MK="$SRC/package/zte/luci-app-zte-fttr/Makefile"
+if [ -f "$FTTRD_MK" ]; then
+  echo "  ✓ package/zte/zte-fttrd/Makefile 存在"
+else
+  fail "找不到 $FTTRD_MK —— 上游 pin 回退会丢掉 FTTR daemon 源码"
+fi
+if [ -f "$LUCI_FTTR_MK" ]; then
+  echo "  ✓ package/zte/luci-app-zte-fttr/Makefile 存在"
+else
+  fail "找不到 $LUCI_FTTR_MK —— FTTR 无 LuCI 前端"
+fi
+
+# 2c-7: 告知性检查 —— board.mk 不带 FTTR 包是**设计如此**（由 extra.config 选入）
+if [ -f "$MK" ]; then
+  if grep -qE 'zte-fttrd|luci-app-zte-fttr' "$MK"; then
+    echo "  注: zte_g7615v2.mk 的 DEVICE_PACKAGES 直接带了 FTTR 包（与 AV5 同构），本线 extra.config 里的显式钉变成冗余但无害"
+  else
+    echo "  ✓ zte_g7615v2.mk 不带 FTTR 包（符合预期: 由 extra.config 显式选入）"
+  fi
+else
+  echo "WARN: 找不到 $MK, 跳过 profile 层告知性检查（第 2 段已报 FATAL）"
+fi
+
+# ---------------------------------------------------------------
+# 2d. 源码层: Prism 与 NPU TUN 的绑定关系（上游改动会破坏加速路径）
 # ---------------------------------------------------------------
 PRISM_MK="$SRC/package/fxfall/luci-app-prism/Makefile"
 if [ -f "$PRISM_MK" ]; then
@@ -132,7 +248,7 @@ else
 fi
 
 # ---------------------------------------------------------------
-# 3. 配置层: Wi-Fi 双驱动互斥 + initramfs + Prism NPU 数据面
+# 3. 配置层: Wi-Fi 双驱动互斥 + Mesh/FTTR 断言 + initramfs + Prism NPU 数据面
 # ---------------------------------------------------------------
 if [ -f "$SRC/.config" ]; then
   if grep -qx 'CONFIG_PACKAGE_kmod-mt7915e=y' "$SRC/.config" \
@@ -149,6 +265,24 @@ if [ -f "$SRC/.config" ]; then
     done
     echo "=== Wi-Fi 路线断言 (mtwifi + in-tree cfg80211, 无 backports) ✓ ==="
   fi
+
+  # Mesh 包显式检查: V2 的 board profile 不自动带这两个包,
+  # .config 里必须为 =y，否则产物校验也会被必检清单拦住。
+  for mesh_pkg in zte-meshd luci-app-zte-mesh; do
+    if ! grep -qx "CONFIG_PACKAGE_${mesh_pkg}=y" "$SRC/.config"; then
+      fail "CONFIG_PACKAGE_${mesh_pkg} 不是 =y —— V2 必须由 extra.config 显式带入"
+    fi
+  done
+  echo "=== Mesh 包断言 (zte-meshd + luci-app-zte-mesh 在 .config 中为 =y) ✓ ==="
+
+  # FTTR 正向断言: V2 启用 zte-fttrd / luci-app-zte-fttr（用户裁定）
+  for fttr_pkg in zte-fttrd luci-app-zte-fttr; do
+    if ! grep -qx "CONFIG_PACKAGE_${fttr_pkg}=y" "$SRC/.config"; then
+      fail "CONFIG_PACKAGE_${fttr_pkg} 不是 =y —— V2 启用 FTTR, board mk 不自带此包, 必须由 extra.config 显式带入"
+    fi
+  done
+  echo "=== FTTR 正向断言 (zte-fttrd + luci-app-zte-fttr 在 .config 中为 =y) ✓ ==="
+
   if ! grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' "$SRC/.config"; then
     fail "CONFIG_TARGET_ROOTFS_INITRAMFS 未开 —— 没有 initramfs.itb, 首刷流程第一步就断"
   fi

@@ -68,7 +68,11 @@ env:
   #   CONFIG_PACKAGE_zte-meshd=y 会被 defconfig 静默丢弃，产物层校验必失败。
   #   c1c3b86b 另含 c22cbc 的 SQM/per-client 与 FTTR 补丁，两条线仍同源同 pin，
   #   产物差异只来自 target/config —— 便于逐包对账。
-  REPO_REF: c1c3b86b484bf6c1946abaa8681b8415adf27d17
+  # pin 说明（2026-12-14 Lead 统一）：三线必须同 pin，否则「除 Wi-Fi/FTTR 外包集合逐项一致」
+  # 的对账前提失效。此次统一抬到 next af95d23c（atom 2026-12-14T05:50:14Z），
+  # 与 zwrt-next.last-built-ref 同为该 HEAD；auto-track 每次调度会继续把基线推到届时 HEAD，
+  # 手动 Run 请显式传 source_ref，否则编到本 pin。
+  REPO_REF: 78e5fc46621810b202eeb6c47ecd5113c77684b6
   CONFIG_FILE: zwrt-f7005mv3-extra.config
   REQUIRED_PKGS: zwrt-f7005mv3-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -358,7 +362,7 @@ jobs:
         # 多一个 wpad 变体就是多 6~8 MiB 闪存 + procd 白扫射频的噪音，
         # 而 mtwifi 驱动装上去除了占内存没有任何作用。
         # kmod-tun 常驻禁用：标准 tun.ko 与 kmod-npu-tun 互斥。
-        FORBID_PKGS: "kmod-zte-mt7916-mtwifi zte-mtwifi-support kmod-mt7915e kmod-mt7916-firmware wpad-openssl wpad-basic-mbedtls wpad-basic-wolfssl wpad-mbedtls wpad-wolfssl kmod-tun"
+        FORBID_PKGS: "kmod-zte-mt7916-mtwifi zte-mtwifi-support luci-app-zte-mtwifi kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata wpad-openssl wpad-basic-mbedtls wpad-basic-wolfssl wpad-mbedtls wpad-wolfssl kmod-tun"
         FORBID_PROFILES: "zte_g7615v2 zte_g7615 zte_g7615av5"
         SOURCE_URL: ${{ env.REPO_URL }}
         SOURCE_REF: ${{ env.SOURCE_REF }}

@@ -1,16 +1,16 @@
 # 上游 next 跟踪调度器（GitHub 原生，无本地依赖）
 #
-# GitHub 的 schedule 只读默认分支(main)的 workflow 文件。但本仓 main 上的
-# build-zwrt-g7615v2.yml 是旧 pin(2180cdb + 本地 slot 补丁)，真正的 V2 构建线在
-# verify-192-upstream(c22cbc，已删本地补丁)。因此这里只做「检测 + 三路派发」，
-# 不编译；实际构建仍走各设备自己的 workflow。
+# GitHub 的 schedule 只读默认分支(main) 的 workflow 文件。这里只做
+# 「检测 + 三路派发」，不编译；实际构建仍走各设备自己的 workflow。
 #
-# 三台设备共用一个上游 HEAD 与一个基线文件：
-#   - G7615V2   -> verify-192-upstream / build-zwrt-g7615v2.yml (带本机 LED BOM swap 适配)
+# 三台设备共用一个上游 HEAD 与两个基线文件：
+#   - G7615V2   -> verify-192-upstream / build-zwrt-g7615v2.yml
+#                  （pending: V2 待合回 main，见 verify-192-upstream diff 报告）
 #   - F7005MV3  -> main / build-zwrt-f7005mv3.yml (无 Wi-Fi，workflow 没有 wifi 输入，不要传)
-#   - G7615AV5  -> main / build-zwrt-g7615av5.yml (新建线，上游已实机验收)
+#   - G7615AV5  -> main / build-zwrt-g7615av5.yml
 #
-# 状态文件 g7615v2.last-built-ref 存在 main，记录「已成功派发编译」的 SHA。
+# 权威基线 zwrt-next.last-built-ref 记录「已成功派发编译」的 ZWRT next SHA。
+# 迁移期同时读取旧 g7615v2.last-built-ref（取两者中非空者；历史 run 对账用）。
 # 每次调度：HEAD 与基线相同则跳过；不同则先推进基线(避免重复派发)，再派发三路。
 # 基线推进用 [skip ci] 避免 commit 触发其它 workflow。
 #
@@ -46,9 +46,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          STATE=g7615v2.last-built-ref
+          # 权威基线（新文件），迁移期兼容旧文件
+          NEW_STATE=zwrt-next.last-built-ref
+          OLD_STATE=g7615v2.last-built-ref
           HEAD_SHA=$(gh api repos/fxfall/ZWRT/commits/next --jq '.sha')
-          BASE_SHA=$(tr -d '[:space:]' < "$STATE" 2>/dev/null || true)
+          # 取两者中非空者：新文件优先
+          NEW_SHA=$(tr -d '[:space:]' < "$NEW_STATE" 2>/dev/null || true)
+          OLD_SHA=$(tr -d '[:space:]' < "$OLD_STATE" 2>/dev/null || true)
+          if [ -n "$NEW_SHA" ]; then
+            BASE_SHA="$NEW_SHA"
+          else
+            BASE_SHA="$OLD_SHA"
+          fi
+          # 迁移期两文件都有值且不同：按上游历史关系取较新者，避免把已编过的
+          # 版本再派发一次。compare 的 ahead_by>0 表示 OLD_STATE 比新文件更新。
+          # 该调用失败（限流/未知 sha）时退回「新文件优先」，不阻断调度。
+          if [ -n "$NEW_SHA" ] && [ -n "$OLD_SHA" ] && [ "$NEW_SHA" != "$OLD_SHA" ]; then
+            REL=$(gh api "repos/fxfall/ZWRT/compare/${NEW_SHA}...${OLD_SHA}" \
+                  --jq 'if .ahead_by > 0 then "old" elif .behind_by > 0 then "new" else "same" end' \
+                  2>/dev/null || true)
+            if [ "$REL" = "old" ]; then
+              BASE_SHA="$OLD_SHA"
+              echo "::warning::基线双值不一致，按上游提交先后采用较新的 $OLD_STATE=$OLD_SHA"
+            else
+              echo "::warning::基线双值不一致，保留 $NEW_STATE=$NEW_SHA (relation=${REL:-unknown})"
+            fi
+          fi
           echo "upstream_head=$HEAD_SHA"
           echo "baseline=$BASE_SHA"
           echo "head=$HEAD_SHA"  >> "$GITHUB_OUTPUT"
@@ -65,14 +88,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "${{ steps.check.outputs.head }}" > g7615v2.last-built-ref
+          # 只写权威基线。旧 g7615v2.last-built-ref 冻结不再更新：
+          # 三台设备共用同一上游 HEAD，用设备名命名的基线会被误读成「V2 专属」；
+          # 但历史 run 的对账记录依赖它存在，所以保留文件、不删除。
+          echo "${{ steps.check.outputs.head }}" > zwrt-next.last-built-ref
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add g7615v2.last-built-ref
+          git add zwrt-next.last-built-ref
           if git diff --cached --quiet; then
             echo "Baseline already current."
           else
             git commit -m "chore: advance ZWRT next baseline to ${{ steps.check.outputs.head }} [skip ci]"
+            # 首次运行会把新基线落盘，同时顺带把旧文件从「唯一真相」降级为历史记录
             git push origin HEAD:main
           fi
 
@@ -91,26 +118,42 @@ jobs:
               --jq '.commits[] | "\(.sha[0:12]) \(.commit.message | split("\n")[0])"' || true
           fi
           FAILED=0
+          # dispatch <workflow 文件> <目标 ref> [gh workflow run 的其余参数...]
+          #
+          # 派发前先确认「该 workflow 文件在目标 ref 上存在」：gh workflow run 对一个
+          # 不存在的 ref/文件只会报一句模糊错误，历史上 V2 线踩过「文件在 main、
+          # 派发到旧分支」的坑。这里用 contents API 取文件 sha 做存在性判定，
+          # 不依赖 api.github.com 的裸调用限额（带 token，5000/h）。
           dispatch() {
-            WF="$1"; shift
-            if gh workflow run "$WF" "$@"; then
-              echo "OK: dispatched $WF"
+            WF="$1"; REF="$2"; shift 2
+            if ! gh api "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/${WF}?ref=${REF}" \
+                 --jq '.sha' >/dev/null 2>&1; then
+              echo "::error::派发中止: ${WF} 在 ref '${REF}' 上不存在（分支落后或文件已删）"
+              FAILED=$((FAILED + 1))
+              return
+            fi
+            if gh workflow run "$WF" --ref "$REF" "$@"; then
+              echo "OK: dispatched $WF @ ${REF}"
             else
-              echo "::error::派发失败: $WF"
+              echo "::error::派发失败: $WF @ ${REF}"
               FAILED=$((FAILED + 1))
             fi
           }
           # V2: 走 verify-192-upstream 的本地适配线
-          dispatch build-zwrt-g7615v2.yml \
-            --repo Kikoch/Openwrt-Actions --ref verify-192-upstream \
+          # pending: main 上的 build-zwrt-g7615v2.yml 仍是旧 pin(2180cdb) + 本地
+          # SQM slot 注入补丁，没有 §7 下行 FTTR 接线与 mesh/fttr apk 收集；
+          # 分支线已抬到 c1c3b86b 并改为断言上游原生修复。合回 main 之前，
+          # 设备线的唯一真相在 verify-192-upstream。
+          dispatch build-zwrt-g7615v2.yml verify-192-upstream \
             -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=no
-          # F7005MV3: 无 Wi-Fi，workflow 没有 wifi 输入，传了会报错
-          dispatch build-zwrt-f7005mv3.yml \
-            --repo Kikoch/Openwrt-Actions --ref main \
+          # F7005MV3: 无 Wi-Fi（本机 wifi=0，无射频、无 wlan 分区）
+          # ！该 workflow 的 workflow_dispatch 只有 source_ref / skip_verify / release
+          # 三个输入，没有 wifi。任何 -f wifi=… 都会让 gh workflow run 以
+          # "unexpected inputs" 422 失败，且不会派发成功。
+          dispatch build-zwrt-f7005mv3.yml main \
             -f source_ref="$HEAD_SHA" -f skip_verify=no -f release=no
-          # G7615AV5: 新建线，默认 mt76
-          dispatch build-zwrt-g7615av5.yml \
-            --repo Kikoch/Openwrt-Actions --ref main \
+          # G7615AV5: 上游 2026-12-10 起原生 mt76（mtwifi 整包已退役）
+          dispatch build-zwrt-g7615av5.yml main \
             -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=no
           echo "dispatch failures=$FAILED"
           [ "$FAILED" -eq 0 ] || exit 1

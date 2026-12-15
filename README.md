@@ -1,10 +1,10 @@
 # Openwrt-Actions
 
 > **About（仓库简介，填到 GitHub → About → Description）**
-> Cloud-build OpenWrt / ImmortalWrt / PonWrt / ZWRT firmware with GitHub Actions: pinned source, artifact-level verification before release. Targets Nokia XG-040G-MD (Airoha AN7581 XG-PON), Cudy TR3000 (MT7981), ZTE ZXHN G7615V2 and ZTE ZXHN F7005MV3 (both ZTE ZX279133).
+> Cloud-build OpenWrt / ImmortalWrt / PonWrt / ZWRT firmware with GitHub Actions: pinned source, artifact-level verification before release. Targets Nokia XG-040G-MD (Airoha AN7581 XG-PON), Cudy TR3000 (MT7981), ZTE ZXHN G7615V2, ZTE ZXHN G7615AV5 and ZTE ZXHN F7005MV3 (all three ZTE ZX279133).
 
 基于 GitHub Actions 云编译固件（模板来自 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt)）。
-同一仓库维护**四条固件编译线 + 一条独立安装包线**，产物层校验脚本按线隔离。
+同一仓库维护**五条固件编译线 + 一条独立安装包线**，产物层校验脚本按线隔离。
 
 设计原则：**源码定版、产物先校验后发布。** 编译成功不等于固件能用 —— `.config` 看着对，产物里可能根本没有目标设备的镜像。
 
@@ -15,15 +15,22 @@
 | 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [pbs05/ponwrt](https://github.com/pbs05/ponwrt)，`REPO_REF` 由看门狗跟随 master HEAD 自动抬升（当前 `d9dd3a49f7`） | 主力，保留 XG-PON 光口 |
 | 2 | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 / MT7981B | ImmortalWrt 稳定分支（自动探测 + 增量编译） | 日常使用，含 QModem 套件 |
 | 3 | `build-zte-mesh-xg040g.yml` | 16.1 / XG-040G-MD（**不刷固件**） | [cnjn/zte-mesh](https://github.com/cnjn/zte-mesh) + 与线 1 同源的 PonWrt | 独立安装包：4 个 zte-mesh apk + kmod-veth + 可选 qemu-arm-static |
-| 4 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，`REPO_REF` 钉 `cf4a63fcd8` | 新线，含 zram；Wi-Fi 走厂商 mtwifi（内核 7.3 下 mt76/backports-6.18.55 必挂）；首刷走串口 `loady`（U-Boot 网口只发不收） |
-| 5 | `build-zwrt-f7005mv3.yml` | ZTE ZXHN F7005MV3 / ZX279133（10G-EPON/XG-PON ONU） | 同上，同一 pin `cf4a63fcd8` | 与线 4 **软件包集合除 Wi-Fi 外完全一致**（便于逐包对账）；本机 `wifi=0` 无射频、无 wlan 分区 ⇒ **不带任何 Wi-Fi 组件**（mtwifi/wpad/mt76 全部 not set 并反向断言）；分区布局不同（kernel 16M@`0x700000` + ubi 233M@`0x1700000`）；本机 U-Boot 网口可用，首刷走 `tftpboot` 而非 `loady` |
+| 4 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，`REPO_REF` 钉 `c1c3b86b`（与线 5、6 同源同 pin）；**注意：设备实际构建走 `verify-192-upstream` 分支的同名 workflow** | 含 zram / NPU-SQM；Wi-Fi 走原生 mt76（上游 2026-12-10 起正式切换，mtwifi 整包已退役）；首刷走串口 `loady`（U-Boot 网口只发不收）；FTTR 策略两条 ref 尚未统一（见「已知偏差与待统一项」）|
+| 5 | `build-zwrt-f7005mv3.yml` | ZTE ZXHN F7005MV3 / ZX279133（10G-EPON/XG-PON ONU） | 同上，同一 pin `c1c3b86b` | 与线 4 **软件包集合除 Wi-Fi 外完全一致**（便于逐包对账）；本机 `wifi=0` 无射频、无 wlan 分区 ⇒ **不带任何 Wi-Fi 组件**（mtwifi/wpad/mt76 全部 not set 并反向断言）；分区布局不同（kernel 16M@`0x700000` + ubi 233M@`0x1700000`）；本机 U-Boot 网口可用，首刷走 `tftpboot` 而非 `loady` |
+| 6 | `build-zwrt-g7615av5.yml` | ZTE ZXHN G7615AV5 / ZX279133（联通 FTTR 主网关） | 同上，同一 pin `c1c3b86b` | 与线 4/5 同源同 pin；Wi-Fi 走原生 mt76；板级 `DEVICE_PACKAGES` 自带 `zte-fttrd` + `luci-app-zte-fttr`（FTTR 下联 mini-OLT，依赖 DT `zte,companion-fttr`）；首刷只能串口 `loady`（实机实测 U-Boot 网口只发不收，~0.55 MiB/min，initramfs.itb 是必需产物）|
 
-> **三条 ZWRT 线（4/5/AV5）统一内置 `zte-meshd` + `luci-app-zte-mesh`**（2026-12-13 起）：
-> 上游只把这两个包写进 AV5 profile 的 `DEVICE_PACKAGES`，V2 / F7005MV3 的 profile 没有，
-> 所以 `zwrt-*-extra.config` 各写了 `CONFIG_PACKAGE_zte-meshd=y` / `luci-app-zte-mesh=y`，
-> 并且三条线都会在 `rm -rf packages` 之前把两个 apk 单独打成 `*_mesh_apk_*` artifact
-> （纯用户态、无 kmod，可 `apk add` 装到不重刷的机器）。`zte-fttrd` / `luci-app-zte-fttr`
-> 只在 AV5 由 board.mk 带入 —— 它依赖 DT 的 `zte,companion-fttr`，V2 没有 UNI56 下联口。
+> **三条 ZWRT 线（4/5/6）mesh 与 FTTR 能力矩阵**（2026-12-13 起）：
+> 
+> | 能力 | 包名 | G7615V2（线 4） | F7005MV3（线 5） | G7615AV5（线 6） |
+> |------|------|----------------:|-----------------:|-----------------:|
+> | Mesh 控制器 | `zte-meshd 2.2.0` + `luci-app-zte-mesh` | ✅ 选入（profile 无，extra.config 显式诉求） | ✅ 选入（纯 ONU、无射频，运行时默认 disabled `enabled '0'`） | ✅ profile 自带（上游 DEVICE_PACKAGES） |
+> | FTTR 下联 OLT | `zte-fttrd 1.0.0` + `luci-app-zte-fttr` | ⚠️ **两条 ref 结论相反、尚未统一**：main 线的脚本对 V2 做反向断言（DTS 不得出现 FTTR 节点、`.config` 不得 `=y`）；verify-192-upstream 分支的线 4 则注入 §7 DTS 接线并选入这两个包（只装不启）。详见「已知偏差与待统一项」 | ❌ 无 companion 下联节点（纯 ONU） | ✅ 原生（board.mk DEVICE_PACKAGES 自带，依赖 DT `zte,companion-fttr`） |
+> 
+> mesh 两个包会由三条线各自在 `rm -rf packages` 之前单独收集，打成 `ZWRT_<设备>_mesh_apk_<profile>_<时间>` artifact
+> （纯用户态、无 kmod，可 `apk add` 装到不重刷的机器）。V2 分支线把 FTTR 的 apk（`zte-fttrd` / `luci-app-zte-fttr`）与硬依赖 `kmod-i2c-gpio` 一并放进 `ZWRT_G7615V2_mesh_fttr_apk_*`。
+> 
+> 上游只把 mesh / FTTR 包写进 AV5 profile 的 `DEVICE_PACKAGES`，V2 / F7005MV3 的 profile 没有，
+> 所以 `zwrt-*-extra.config` 各写了 `CONFIG_PACKAGE_zte-meshd=y` / `luci-app-zte-mesh=y`。
 
 > 已删除的实验线：原「Build ImmortalWrt XG-040G-MD」（DTS / 内核补丁需持续 rebase）与
 > 「ONU 线」（`naoki66/ImmortalWrt-for-Gemtek-brightspeed` + `luci-app-onu`，2026-10-09 建、
@@ -69,9 +76,17 @@
 ## 产物层校验（本仓库的关键机制）
 
 `scripts/verify-firmware.sh` 在编译后、上传前执行。校验不过 → 不上传 artifact、不发 Release。
-两条线各自通过专属入口调用它：`scripts/verify-ponwrt.sh` / `scripts/verify-tr3000.sh`。
+各线通过**专属入口**调用它，绝不直接引用共用实现：
 
-> **为什么要有两个入口**：GitHub 的 `on.push.paths` 是 **OR 语义**，commit 命中任意一个文件就触发。共用实现一旦直接写进两条线的 paths，改一次校验脚本就会把两条线同时拉起来（TR3000 单次 3.5 小时白跑）。现在 `verify-firmware.sh` 不进任何 paths，只由两个入口转发调用。
+| 线 | 专属入口 | 额外前置断言 |
+|----|----------|--------------|
+| 1 PonWrt XG-040G-MD | `scripts/verify-ponwrt.sh` | — |
+| 2 Cudy TR3000 | `scripts/verify-tr3000.sh` | — |
+| 4 ZWRT G7615V2 | `scripts/verify-zwrt-g7615v2.sh` | DTS 分区红线（kernel/ubi 起点）、initramfs 产物、companion lan1 的 SQM SSCH slot 映射、**反向**断言 V2 不含 FTTR 专属节点且不装 `zte-fttrd`（见「已知偏差与待统一项」）|
+| 5 ZWRT F7005MV3 | `scripts/verify-zwrt-f7005mv3.sh` | 分区红线（kernel `0x700000` / ubi `0x1700000` / 无 wlan-bbt 段）+ **反向**断言 manifest 不含任何 Wi-Fi 组件 |
+| 6 ZWRT G7615AV5 | `scripts/verify-zwrt-g7615av5.sh` | 源码层断言（board.mk DEVICE_PACKAGES 四包 / 包目录 / DTS 五个 FTTR 属性 / `.config` 层）、initramfs 产物；委托共用实现做产物层校验 |
+
+> **为什么每线一个入口**：GitHub 的 `on.push.paths` 是 **OR 语义**，commit 命中任意一个文件就触发。共用实现一旦直接写进两条线的 paths，改一次校验脚本就会把两条线同时拉起来（TR3000 单次 3.5 小时白跑）。现在 `verify-firmware.sh` 不进任何 paths，只由各线入口转发调用。同理，**任何 `push.paths` 里都不能出现共用文件**。
 
 | 校验项 | 挡住的问题 |
 |--------|-----------|
@@ -94,8 +109,7 @@
 
 关键包清单按编译线分开维护：`ponwrt-required-packages.txt`、
 `cudy-tr3000-required-packages.txt`、`zwrt-g7615v2-required-packages.txt`、
-`zwrt-f7005mv3-required-packages.txt`。只放「缺了就废」的包，别塞可选包，
-否则校验会变成噪音。
+`zwrt-f7005mv3-required-packages.txt`、`zwrt-g7615av5-required-packages.txt`。只放「缺了就废」的包，别塞可选包，否则校验会变成噪音。
 
 ## 可复现性
 
@@ -114,12 +128,16 @@
 │   ├── build-zte-mesh-xg040g.yml          # 线 3: 16.1 独立安装包 (不刷固件)
 │   ├── build-zwrt-g7615v2.yml             # 线 4: ZWRT ZXHN G7615V2 (ZX279133)
 │   ├── build-zwrt-f7005mv3.yml            # 线 5: ZWRT ZXHN F7005MV3 (ZX279133, 包集合同线 4 但无 Wi-Fi)
+│   ├── build-zwrt-g7615av5.yml            # 线 6: ZWRT ZXHN G7615AV5 (ZX279133, 原生 mt76 / FTTR)
+│   ├── auto-track-zwrt-upstream.yml        # 线 4/5/6 共用: ZWRT next 上游看门狗 (每日 1 次, 三路派发)
 │   └── publish-artifacts-to-release.yml   # 手动发布产物到 Release
 ├── scripts/
 │   ├── verify-firmware.sh                 # 产物层校验 + 归档 (共用实现, 不进任何 paths)
 │   ├── verify-ponwrt.sh / verify-tr3000.sh  # 各线专属入口
-│   ├── verify-zwrt-g7615v2.sh             # 线 4 入口: 先断 DTS 分区红线 + initramfs 产物
+│   ├── verify-zwrt-g7615v2.sh             # 线 4 入口: 先断 DTS 分区红线 + initramfs 产物 + SQM slot + FTTR 反向断言
 │   ├── verify-zwrt-f7005mv3.sh            # 线 5 入口: 先断分区红线（kernel 0x700000 / ubi 0x1700000 / 无 wlan-bbt 段）+ 反向卡死 Wi-Fi 组件
+│   │                                      # 线 6 (AV5) 的校验目前内联在 build-zwrt-g7615av5.yml，无独立脚本
+│   ├── patch-g7615v2-fttr.py              # 【仅 verify-192-upstream 分支；main 上尚无】线 4: 向 DTS 注入 FTTR 接线，幂等
 │   └── apply-pon-driver-patches.sh       # feeds install 后注入 949 补丁
 ├── patches/
 │   ├── airoha-kernel/947-01, 947-02       # QDMA SRAM 拥塞剖面
@@ -128,7 +146,10 @@
 ├── ponwrt-feeds.conf / ponwrt-required-packages.txt
 ├── zwrt-g7615v2-extra.config / -required-packages.txt   # 线 4 配置 + 包清单
 ├── zwrt-f7005mv3-extra.config / -required-packages.txt  # 线 5 配置 + 包清单（与线 4 逐项一致，去掉 Wi-Fi）
+├── zwrt-g7615av5-extra.config / -required-packages.txt  # 线 6 配置 + 包清单（AV5 板级）
 ├── cudy-tr3000-extra.config / -diy-part2.sh / -required-packages.txt
+├── zwrt-next.last-built-ref               # ZWRT next 权威基线（线 4/5/6 共用，自动回写）
+├── g7615v2.last-built-ref                 # 旧基线，已冻结（三线共用同一 HEAD，命名会误导；保留仅为历史 run 对账）
 └── cudy-tr3000.last-built-ref             # 已编译的上游版本 (自动回写)
 ```
 
@@ -143,12 +164,22 @@
 两个内容分支都是**孤立分支**（无父提交、与 main 无历史关联），
 单独 clone / 下载不会把 643 MB 的二进制一起拉下来。
 
-## 使用方法
+## 使用说明
 
 1. 改对应的 `.config` 并 push 到 main → 自动触发（或在 Actions 页手动 Run workflow）
 2. 编译约 1.5~2.5 小时（命中 `dl/` 缓存会更快）
 3. 产物校验通过后，在 run 页底部 **Artifacts** 下载固件目录
 4. 手动触发时填 `release: yes` 同时发布 Release
+
+## 已知偏差与待统一项
+
+| # | 问题 | 影响范围 | 统一方案 |
+|---|------|----------|----------|
+| 1 | **V2 分支分裂**：`auto-track-zwrt-upstream.yml` 向 `verify-192-upstream` 派发 `build-zwrt-g7615v2.yml`，而非 main。分支与 main 同 `REPO_REF`(c1c3b86b)、但 workflow/extra.config/verify 脚本都已抬到包含 mesh+FTTR+DTS 注入 §7+apk 收集的完整版；main 上的 V2 workflow 还是旧 pin(2180cdb) + 本地 slot 补丁 | G7615V2 唯一线 | 把分支的 `build-zwrt-g7615v2.yml` / `zwrt-g7615v2-extra.config` / `zwrt-g7615v2-required-packages.txt` / `scripts/verify-zwrt-g7615v2.sh` 的增量合回 main（差异清单见报告），然后 auto-track 改回全走 main。分支本身可删除或冻结 |
+| 2 | **V2 FTTR 策略两 ref 不一致**：main 上的 verify 脚本对 V2 做**反向**断言（DTS 不得出现 `zte,companion-fttr` 等节点、`.config` 不得 `=y`）；分支线则通过 `patch-g7615v2-fttr.py` 主动注入 FTTR 接线并选入 `zte-fttrd` / `luci-app-zte-fttr`。用户明确要求 V2 装（2026-12-13 23:50） | G7615V2 | 合回 main 时把反向断言替换为正向硬件注入，与分支线对齐 |
+| 3 | **AV5 校验入口声明空引用**：`build-zwrt-g7615av5.yml` 的 `push.paths` 写了 `scripts/verify-zwrt-g7615av5.sh`，但该文件不存在（main 上 verify 直接内联在 workflow 的 `Verify firmware` 步骤里）。不是阻塞缺陷（内联版本功能正常），但 push 提交 `*.yml` 时不会拉这条线 | G7615AV5 | 可选：补写独立 `scripts/verify-zwrt-g7615av5.sh` 并在 workflow 的 `Verify firmware` 里引用它，同时更新 `paths` 指向真实文件。或者从 `paths` 中删除该声明（保持现状） |
+| 4 | **旧基线文件名误导**：`g7615v2.last-built-ref` 已被新权威基线 `zwrt-next.last-built-ref` 取代；旧文件保留仅用于历史 run 对账，不再更新 | 三线共用 | 已落地：auto-track 优先写新文件、读取兼容逻辑也已实现 |
+| 5 | **README 曾把分支线独有的能力写在 main 语境下**（V2 的 FTTR 注入、AV5 缺失等） | 文档 | 本轮已纠正：README 按「main 的事实」描述，分支独有能力显式标注 ⚠️，并在此表列出待统一项 |
 
 ## 刷机指南
 

@@ -87,3 +87,33 @@ kmod-usb-net-rtl8152
 kmod-usb-serial-ch341
 iw
 wireless-regdb
+
+# ZTE 统一 Mesh 控制器 (上游 78e5fc46: 3.0.0 大版本; 原 2563fa1e 2.2.0, 新增 HMAC 签名控制信道)
+# 与本文件其它条目不同, 这两个包**不是** board profile 带进来的:
+# target/linux/zte/image/boards/community/zte_g7615v2.mk 的 DEVICE_PACKAGES
+# 只有 kmod-zte-zx279201 / kmod-mt7915e / kmod-mt7916-firmware / wpad-openssl /
+# zte-wlan-caldata; 带 zte-meshd + luci-app-zte-mesh 的是同目录的
+# zte_g7615av5.mk。所以 V2 的 mesh 只能由 zwrt-g7615v2-extra.config 的
+# CONFIG_PACKAGE_*=y 显式带入 (与 F7005MV3 的做法一致)。
+# 列进必检清单是**产物层兜底**: 若上游 pin 退回到不含 package/zte/zte-meshd
+# 的旧 ref, defconfig 会把该符号静默丢弃, 编译照过、mesh 页面却是空的 ——
+# 这一步能在产物校验时立刻抓住, 不用等刷机才发现。
+zte-meshd
+luci-app-zte-mesh
+
+# FTTR 下行 OLT 守护进程 (用户裁定: V2 也启用 FTTR)
+# 与上面两个 mesh 包同理, **不是** board profile 带进来的:
+# zte_g7615v2.mk 的 DEVICE_PACKAGES 只有 kmod-zte-zx279201 / kmod-mt7915e /
+# kmod-mt7916-firmware / wpad-openssl / zte-wlan-caldata，带 zte-fttrd /
+# luci-app-zte-fttr 的是同目录的 zte_g7615av5.mk。
+# 因此这条链路要靠两件东西配合:
+#   1. zwrt-g7615v2-extra.config 显式 CONFIG_PACKAGE_zte-fttrd=y
+#      + CONFIG_PACKAGE_luci-app-zte-fttr=y
+#   2. workflow 的 "Apply G7615V2 FTTR DTS patches" 步骤调用
+#      scripts/patch-g7615v2-fttr.py 把上游漏写的 5 处 DT 接线补上
+#      (zte,companion-fttr / zte,companion-miniolt / zte,miniolt-enable /
+#       zte,fttr-i2c + i2c-gpio 节点 / ux3326-reset-gpios + gpio-controller)
+# 只配包不接线 = daemon 起来但拿不到 I2C 适配器与 reset GPIO; 只接线不装包 =
+# 内核建出 fttr0 / mini-olt 却没人管理。两者缺一不可, 所以清单里必须列。
+zte-fttrd
+luci-app-zte-fttr

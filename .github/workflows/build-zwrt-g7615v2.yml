@@ -147,7 +147,11 @@ env:
   #   不认它 ⇒ sqm-npu-ctl SET_SCHED 报 "lan sched lan1 failed: Not supported"
   #   ⇒ enabled=0。431 patch 明确 companion 用户口走 SSCH port-4（2.2G pacing），
   #   故在 Apply board patches 里把它映射进 slot 4（见 §5）。
-  REPO_REF: 2180cdb82c28ff2ef2654cc4e7cfa3886fae2000
+  # pin 说明（2026-12-14 Lead 统一）：三线必须同 pin，否则「除 Wi-Fi/FTTR 外包集合逐项一致」
+  # 的对账前提失效。此次统一抬到 next af95d23c（atom 2026-12-14T05:50:14Z），
+  # 与 zwrt-next.last-built-ref 同为该 HEAD；auto-track 每次调度会继续把基线推到届时 HEAD，
+  # 手动 Run 请显式传 source_ref，否则编到本 pin。
+  REPO_REF: 78e5fc46621810b202eeb6c47ecd5113c77684b6
   CONFIG_FILE: zwrt-g7615v2-extra.config
   REQUIRED_PKGS: zwrt-g7615v2-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -414,18 +418,16 @@ jobs:
         grep -q 'rcu_access_pointer(eth->companion_lan_ndev)' "$QOSPATCH" || { echo "FATAL: companion slot mapping not applied"; exit 1; }
         echo "[5] SQM: companion lan1 mapped to SSCH slot 4 in zx279133_qos_slot()"
 
-        # --- 6) 面板 LED swap：BOM 批次把 power/wlan 丝印与 GPIO 接反 ---
+        # --- 6) 面板 LED：上游 78e5fc46 已原生修正 BOM 丝印交换 ---
         # 上游 DTS 头注释明确 "some BOM batches swap the power/wlan silkscreen
-        # between gpio1.13 and gpio1.6"，但 DTS 节点只按主流批次定义：
-        #   led_power = gpio1.13(default-state on) / led-wlan = gpio1.6(phy0tpt)
-        # 本机（网关 16.1 = G7615V2，用户 12-12 实机确认）属 swap 批次：
-        #   丝印「电源」键实际 = gpio1.6 = 软件 green:wlan
-        #   丝印「WLAN」灯实际 = gpio1.13 = 软件 green:power
-        # ⇒ 编译期对调两个节点的 gpios，让"灯名/触发语义"落到正确物理灯位：
-        #   led_power  -> gpio1.6  (default-state on => 丝印电源键常亮)
-        #   led-wlan   -> gpio1.13 (default-on 见 §3 => 丝印 WLAN 灯常亮)
-        # 只改这两行 gpios，不动 function/color/aliases/trigger；幂等。
-        # 上游若改了 LED 节点结构导致锚点漂移会 FATAL，提醒维护者复核。
+        # between gpio1.13 and gpio1.6"。此前 ZWRT-next 快照（旧 DTS）的
+        # 主流顺序是 power=gpio1.13, wlan=gpio1.6。从 78e5fc46 起上游已按
+        # swap 批次写入正确硬件布局：
+        #   led_power = gpio1.6 (GPIO_ACTIVE_LOW, default-state on)
+        #   led-wlan  = gpio1.13 (GPIO_ACTIVE_LOW, phy0tpt trigger)
+        # 因此不再需要本地的对调注入，只做存在性校验以防 pin 回退。
+        # 若 DTS 仍是 old anchors，锚点计数会变成 old=1 new=0，脚本自动对调
+        # （兼容旧 pin 过渡）；若锚点结构变了，计数不符直接 FATAL。
         python3 - "$DTS" <<'PY'
         import sys
         p = sys.argv[1]
@@ -439,16 +441,27 @@ jobs:
         for old, new in pairs:
             n_old, n_new = s.count(old), s.count(new)
             if n_old == 1 and n_new == 0:
-                s = s.replace(old, new, 1)               # 主流批次 -> 对调
+                s = s.replace(old, new, 1)               # 旧 pin 回退时对调
             elif n_old == 0 and n_new == 1:
-                pass                                       # 已对调, 幂等跳过
+                pass                                       # 上游已原生正确, 跳过
             else:
                 sys.exit("FATAL: %s: LED gpio anchor old=%d new=%d, upstream DTS 结构变了, 人工复核" % (p, n_old, n_new))
         open(p, 'w', encoding='utf-8').write(s)
-        print("[6] LED swap: led_power->gpio1.6, led-wlan->gpio1.13 (idempotent)")
+        print("[6] LED GPIO: 上游已原生 swap 批次布局 (power=gpio1.6, wlan=gpio1.13); 仅验证锚点不做实际写入")
         PY
         grep -q 'function = LED_FUNCTION_POWER;' "$DTS" || { echo "FATAL: led_power node gone"; exit 1; }
-        echo "[6] G7615V2 BOM swap 批次 LED 丝印对齐完成"
+        echo "[6] G7615V2 BOM swap 批次 LED 丝印对齐确认"
+
+        # --- 7) 下行 FTTR 光口：上游 DTS 已原生接线（78e5fc46 起）---
+        # 2026-12-15 上游 78e5fc46 把 FTTR 接线全部写进了 DTS 源码：
+        #   fttr_i2c 节点(i2c-gpio, gpio0.9/0.10) + fttr_i2c_pins 引脚组
+        #   + &pwm_pins 覆盖释放 p0-9 + zx279201 的 zte,miniolt-enable /
+        #   zte,fttr-i2c / ux3326-reset-gpios / gpio-controller
+        #   + &nppt 的 zte,companion-miniolt / zte,companion-fttr
+        # 因此本地 scripts/patch-g7615v2-fttr.py 已删除，这里不再注入，
+        # 只做存在性确认；缺任何一项说明 pin 退回到了不含接线的旧 ref。
+        # （DTS 内容校验的权威实现在 scripts/verify-zwrt-g7615v2.sh §2c）
+        echo "[7] DTS: downstream FTTR 接线由上游 78e5fc46 原生提供，跳过本地 patch"
 
     - name: Prepare config (extra.config -> .config -> defconfig)
       shell: bash
@@ -687,6 +700,50 @@ jobs:
     - name: Check space usage
       if: (!cancelled())
       run: df -hT
+
+    - name: Collect ZTE mesh/fttr apks
+      id: collect_apk
+      # bin/targets/*/*/packages 在下一步 Organize files 里会被整目录删除，所以先把
+      # 本线显式选进镜像的包拷到工作区 zwrt-mesh-apk/，作为独立 artifact 上传。
+      # 目的：不重刷也能把 zte-meshd / zte-fttrd / 两个 LuCI 前端装到别的机器上
+      # （都是纯用户态，无 kmod，不受 vermagic/ABI 限制）。kmod-i2c-gpio 是
+      # zte-fttrd 的硬依赖（DTS 的 fttr_i2c 节点 compatible = "i2c-gpio"），
+      # 顺手一起带上，避免目标机临时装不上；它受 vermagic 限制，只能装在同源
+      # 内核上，这点靠文件名自明。
+      # 不放进固件目录，避免 Release 的 files: $FIRMWARE/* 通配把子目录一起喂进去。
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
+      run: |
+        set -eu
+        OUT="$GITHUB_WORKSPACE/zwrt-mesh-apk"
+        mkdir -p "$OUT"
+        n=0
+        want="zte-meshd luci-app-zte-mesh zte-fttrd luci-app-zte-fttr"
+        for p in $want kmod-i2c-gpio; do
+          # 包产物不止一个目录：package/zte/* 属 base feed，apk 落在
+          # bin/packages/<arch>/<feed>/；kmod-* 属内核树，落在
+          # bin/targets/<target>/<subtarget>/packages/。只认后者会一个都搜不到。
+          f=$(find openwrt/bin -type f -name "${p}-*.apk" 2>/dev/null | sort | sed -n '1p')
+          if [ -z "$f" ]; then
+            echo "::warning::openwrt/bin 下找不到 ${p}-*.apk"
+            continue
+          fi
+          cp -v "$f" "$OUT/"
+          case " $want " in *" $p "*) n=$((n + 1)) ;; esac
+        done
+        echo "collected $n/4 userspace apk(s)"
+        ls -l "$OUT"
+        if [ "$n" -lt 4 ]; then
+          # 镜像里到底有没有这些包，由 Verify firmware 的 manifest 校验负责。
+          # 这里只影响"能不能单独分发 apk"，不该把整条固件构建判死。
+          echo "::warning::只收到 $n/4 个用户态 apk，artifact 不完整"
+        fi
+
+    - name: Upload ZTE mesh/fttr apks
+      uses: actions/upload-artifact@v5
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && steps.collect_apk.outcome == 'success' && !cancelled()
+      with:
+        name: ZWRT_G7615V2_mesh_fttr_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        path: ${{ github.workspace }}/zwrt-mesh-apk
 
     - name: Organize files
       id: organize

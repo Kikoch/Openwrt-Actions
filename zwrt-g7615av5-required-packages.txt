@@ -88,7 +88,12 @@ kmod-usb-serial-ch341
 iw
 wireless-regdb
 
-# ZTE 统一 Mesh 控制器 (2026-12-13 上游 2563fa1e 新增)
+# ZTE 统一 Mesh 控制器 + FTTR 下行 (2026-12-13 上游新增)
 # board.mk 的 DEVICE_PACKAGES 已带，这里做产物层兜底，防止隐式丢失。
+# FTTR 是 AV5 独有能力：V2 / F7005 无 ZX279201 companion mini-OLT DTS 节点
+# （DTS 中缺少 zte,companion-fttr / zte,miniolt-enable），即使编译了
+# zte-fttrd 也无法绑定 UX3326 光模块物理层。
 zte-meshd
 luci-app-zte-mesh
+zte-fttrd
+luci-app-zte-fttr
