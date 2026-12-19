@@ -241,10 +241,17 @@ else
 fi
 ZTE_MK="$SRC/package/kernel/linux/modules/zte.mk"
 if [ -f "$ZTE_MK" ]; then
-  grep -qF 'PROVIDES:=kmod-tun' "$ZTE_MK" \
-    || fail "kmod-npu-tun 不再 PROVIDES kmod-tun —— 它已不是 tun.ko 的 drop-in 替换, 加速路径失效"
+  # 上游 18b484bb 起 npu-tun 从 PROVIDES:=kmod-tun 的 drop-in 改成
+  # 依赖 kmod-tun 的 metapackage；两种语义都要能识别，否则追新会误判为回归。
+  if grep -qF 'PROVIDES:=kmod-tun' "$ZTE_MK"; then
+    echo "  ✓ npu-tun 旧语义: PROVIDES:=kmod-tun（自替 tun.ko）"
+  elif grep -qF 'DEPENDS:=@TARGET_zte +kmod-tun +kmod-zte-npu' "$ZTE_MK"; then
+    echo "  ✓ npu-tun 新语义: metapackage 依赖 kmod-tun（NPU fastpath 在 tun.ko 内）"
+  else
+    fail "kmod-npu-tun 语义无法识别（既无 PROVIDES:=kmod-tun，也无 +kmod-tun +kmod-zte-npu 依赖）—— 上游改动需人工复核"
+  fi
 else
-  echo "WARN: 找不到 $ZTE_MK, 跳过 npu-tun PROVIDES 断言"
+  echo "WARN: 找不到 $ZTE_MK, 跳过 npu-tun 语义断言"
 fi
 
 # ---------------------------------------------------------------
@@ -293,10 +300,19 @@ if [ -f "$SRC/.config" ]; then
   if ! grep -qx 'CONFIG_PACKAGE_kmod-npu-tun=y' "$SRC/.config"; then
     fail "kmod-npu-tun 未开 —— Mihomo TUN 走标准 tun.ko, 拿不到 XDP 直灌与硬件校验和卸载"
   fi
-  if grep -qx 'CONFIG_PACKAGE_kmod-tun=y' "$SRC/.config"; then
-    fail "标准 kmod-tun 回流 —— 与 npu-tun 互斥, 二者同选会让 TUN 加速失效"
+  if grep -qF 'DEPENDS:=@TARGET_zte +kmod-tun +kmod-zte-npu' "$ZTE_MK" 2>/dev/null; then
+    # 新语义: kmod-tun 携带 NPU fastpath, 必须随 npu-tun 一起进产物。
+    if ! grep -qx 'CONFIG_PACKAGE_kmod-tun=y' "$SRC/.config"; then
+      fail "kmod-tun 未开 —— 上游 npu-tun 已改为依赖它的 metapackage, 缺它拿不到 NPU fastpath"
+    fi
+    echo "=== 代理数据面断言 (Prism + npu-tun + kmod-tun 新语义) ✓ ==="
+  else
+    # 旧语义: npu-tun 自替 tun.ko, 标准 kmod-tun 回流会脱速。
+    if grep -qx 'CONFIG_PACKAGE_kmod-tun=y' "$SRC/.config"; then
+      fail "标准 kmod-tun 回流 —— 与 npu-tun 互斥, 二者同选会让 TUN 加速失效"
+    fi
+    echo "=== 代理数据面断言 (Prism + npu-tun, 无标准 kmod-tun) ✓ ==="
   fi
-  echo "=== 代理数据面断言 (Prism + npu-tun, 无标准 kmod-tun) ✓ ==="
 fi
 
 # ---------------------------------------------------------------

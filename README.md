@@ -14,7 +14,7 @@
 |---|----------|-----------|------|------|
 | 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [pbs05/ponwrt](https://github.com/pbs05/ponwrt)，`REPO_REF` 由看门狗跟随 master HEAD 自动抬升（当前 `d9dd3a49f7`） | 主力，保留 XG-PON 光口 |
 | 2 | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 / MT7981B | ImmortalWrt 稳定分支（自动探测 + 增量编译） | 日常使用，含 QModem 套件 |
-| 3 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT) `next`；日常由 auto-track 每日派发 `source_ref` 覆盖；wrapper 默认 pin 见文件内 `repo_ref` | 含 zram / NPU-SQM；Wi-Fi 走原生 mt76；FTTR 下行接线由上游 DTS（78e5fc46 起）原生提供，本地 patch 已删；2026-12-19 起构建回到 **main**（旧 `verify-192-upstream` 分支已冻结）|
+| 3 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT) `next`；wrapper 默认 pin `18b484bb`（与 AV5 同步，2026-12-19 追新），日常由 auto-track 每日派发 `source_ref` 覆盖 | 含 zram / NPU-SQM；Wi-Fi 走原生 mt76；FTTR 下行接线由上游 DTS（78e5fc46 起）原生提供，本地 patch 已删；2026-12-19 起构建回到 **main**（旧 `verify-192-upstream` 分支已冻结）|
 | 4 | `build-zwrt-f7005mv3.yml` | ZTE ZXHN F7005MV3（机型） / ZX279133（10G-EPON/XG-PON ONU） | 同上 `next` | 与线 3 **软件包集合除 Wi-Fi 外完全一致**；本机 `wifi=0` 无射频、无 wlan 分区 ⇒ **不带任何 Wi-Fi 组件**（反向断言）；分区布局不同（kernel 16M@`0x700000` + ubi 233M@`0x1700000`）；首刷走 `tftpboot` |
 | 5 | `build-zwrt-g7615av5.yml` | ZTE ZXHN G7615AV5 / ZX279133（联通 FTTR 主网关） | 同上 `next` | 配置已固化为 VM 实战完整 `.config`（353 包，**不含 design 主题**，默认 bootstrap）；板级 `DEVICE_PACKAGES` 自带 `zte-fttrd` + `luci-app-zte-fttr`；首刷串口 `loady`（initramfs.itb 必需）|
 
@@ -186,6 +186,7 @@
 | 5 | **PonWrt 看门狗 20/20 失败**：旧实现 push workflow 文件改 pin，GITHUB_TOKEN 无 workflows 权限被拒，pin 冻结 41 天 | pin 外置到 `refs/ponwrt.last-built-ref`，看门狗只写普通文本（contents: write 足够），build 线从该文件读 |
 | 6 | **README 大面积失真**：AV5 verify 不存在、V2 pin 错、三线同 pin 假设错、幽灵分支未文档化 | 本轮全面校正 |
 | 7 | **根目录平铺 21 个文件**：配置/脚本/基线混放 | 按设备分入 `configs/<device>/`，基线集中 `refs/`，workflow 路径同步 |
+| 8 | **上游 18b484bb 改了 `kmod-npu-tun` 语义**：从 `PROVIDES:=kmod-tun` 的 drop-in 变成 `DEPENDS:=+kmod-tun +kmod-zte-npu` 的 metapackage；沿用旧断言会把 V2/AV5 卡在 `Prepare config` | 共用骨架按源码语义判定 `TUN_SEMANTICS`，V2 配置显式写 `CONFIG_PACKAGE_kmod-tun=y`，V2 verify 同步接受新语义；旧 pin 仍按互斥卡死 |
 
 > 剩余待办：见文末「遗留待办」。
 

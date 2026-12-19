@@ -116,8 +116,7 @@ jobs:
         \                          \"zram-swap 缺失（本线诉求）\"\nassert_y PACKAGE_luci-app-prism                     \"Prism 代理控制器缺失（DEFAULT:=n, 必须显式开）\"\nassert_y PACKAGE_kmod-npu-tun                       \"\
         NPU TUN 直通驱动缺失 —— Prism 数据面无硬件加速\"\nif [ \"$DESIGN_ASSERT\" = \"yes\" ]; then\n  assert_not_y PACKAGE_luci-theme-design              \"design 主题未排除 —— 用户要求不保留\"\n  assert_y PACKAGE_luci-theme-bootstrap\
         \               \"bootstrap 默认主题缺失\"\nfi\n# 带 Wi-Fi 就必须带 AP 本体。这条断言是 Run #3 失败的直接补丁:\n# 没有它, wpad 掉了要等 53 分钟编译完才在产物层发现。\nif [ \"${WIFI:-mtwifi}\" != \"none\" ]; then\n  assert_y PACKAGE_wpad-openssl\
-        \                     \"wpad-openssl 未开 —— 驱动装上也开不出热点\"\nfi\n\n# 标准 kmod-tun 与 kmod-npu-tun 互斥：前者走不到 ndo_xdp_xmit。\n# npu-tun 虽然 PROVIDES:=kmod-tun，但两份都开会让实际加载的驱动不确定。\nif grep -qx 'CONFIG_PACKAGE_kmod-tun=y'\
-        \ .config; then\n  echo \"FATAL: 标准 kmod-tun 与 kmod-npu-tun 同时开启 —— TUN 加速失效\"\n  FAILAT=1\nfi\n\n# 同一 target 下多个 DEVICE 会被 defconfig 收敛成最后一个，最后产物里\n# 可能根本没有 G7615V2。这里明确禁止同族其它设备。\nDEVCNT=$(grep\
+        \                     \"wpad-openssl 未开 —— 驱动装上也开不出热点\"\nfi\n\n# --- kmod-tun 语义随上游变化（18b484bb 起 npu-tun 改为 metapackage）---\nZTE_MK=\"package/kernel/linux/modules/zte.mk\"\nif grep -qF 'PROVIDES:=kmod-tun' \"$ZTE_MK\"; then\n  echo \"TUN_SEMANTICS=old\" >> $GITHUB_ENV\n  assert_not_y PACKAGE_kmod-tun \"旧语义: npu-tun 自替 tun.ko, 标准 kmod-tun 必须关闭\"\nelif grep -qF 'DEPENDS:=@TARGET_zte +kmod-tun +kmod-zte-npu' \"$ZTE_MK\"; then\n  echo \"TUN_SEMANTICS=new\" >> $GITHUB_ENV\n  assert_y PACKAGE_kmod-tun \"新语义: npu-tun 依赖 kmod-tun, fastpath 在 tun.ko 内\"\nelse\n  echo \"FATAL: 无法识别 kmod-npu-tun 语义（PROVIDES 与 +kmod-tun 依赖都不存在）—— 上游改动需人工复核\"\n  FAILAT=1\nfi\n\n# 同一 target 下多个 DEVICE 会被 defconfig 收敛成最后一个，最后产物里\n# 可能根本没有 G7615V2。这里明确禁止同族其它设备。\nDEVCNT=$(grep\
         \ -c '^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y' .config || true)\nif [ \"$DEVCNT\" != \"1\" ]; then\n  echo \"FATAL: 选了 $DEVCNT 个设备（应为 1）—— defconfig 会收敛，产物可能不对\"\n  grep '^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y'\
         \ .config || true\n  FAILAT=1\nfi\nif grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615=y' .config; then\n  echo \"FATAL: 一代 G7615（ZX279132）被同时选中，与本机 0x01700000 布局冲突\"\n  FAILAT=1\nfi\n[ \"\
         $FAILAT\" -eq 0 ] || exit 1\necho \"=== 配置断言全部通过 ===\"\ngrep -E 'CONFIG_TARGET_zte|CONFIG_PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|kmod-mt7915e|kmod-zte-mt7916-mtwifi|zte-mtwifi-support)'\
@@ -161,7 +160,7 @@ jobs:
         EXPECT_PROFILE: ${{ env.EXPECT_PROFILE }}
         EXPECT_BOARD: ${{ env.EXPECT_BOARD }}
         REQUIRED_PKGS: ${{ inputs.required_pkgs }}
-        FORBID_PKGS: ${{ env.WIFI_CHOICE == 'mt76' && 'kmod-zte-mt7916-mtwifi zte-mtwifi-support luci-app-zte-mtwifi kmod-tun' || 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi kmod-tun' }}
+        FORBID_PKGS: ${{ env.WIFI_CHOICE == 'mt76' && (env.TUN_SEMANTICS == 'old' && 'kmod-zte-mt7916-mtwifi zte-mtwifi-support luci-app-zte-mtwifi kmod-tun' || 'kmod-zte-mt7916-mtwifi zte-mtwifi-support luci-app-zte-mtwifi') || (env.TUN_SEMANTICS == 'old' && 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi kmod-tun' || 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi') }}
         SOURCE_URL: ${{ env.REPO_URL }}
         SOURCE_REF: ${{ env.SOURCE_REF }}
       run: "set -euo pipefail\n# 按 wifi 选择剔除/替换无线栈条目。wifi=none 时产物里本来就没有\n# mt76，拿 mt76 的清单去卡必然失败（与 V2 线同一处理）。\nWIFI=\"${WIFI_CHOICE:-mt76}\"\ncase \"$WIFI\" in\n  mt76)\n    grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|luci-app-zte-mtwifi'\
