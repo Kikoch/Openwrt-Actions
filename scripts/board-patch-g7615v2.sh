@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # 从 build-zwrt-g7615v2.yml 的 "Apply board patches" 步骤原样提取（2026-12-19 重构）。
-# 工作目录：openwrt 源码根；由 _zwrt-build.yml 调用。
+# 工作目录：由 _zwrt-build.yml 预先 cd 到 openwrt 源码根；本脚本不再自行 cd。
 set -eu
-cd openwrt
 
 # --- 1) USB 控制器保持上游 DTS 状态（USB on）---
 # 2026-12-09 移除 KIKOCH-USB-OFF 覆盖段。上游 230-usb-xhci-zx279133.patch
