@@ -34,6 +34,16 @@
 #   ⇒ 所以 initramfs.itb 是**必需产物**，不是可选；verify 里单独卡这一项。
 #
 # 编译后执行 scripts/verify-zwrt-g7615av5.sh 做源码层 + 产物层校验
+#
+# 2026-12-19 配置基线更新（用户明确要求）:
+#   - zwrt-g7615av5-extra.config 从 45 行增量配置改为 UTM VM 实战编译成功的
+#     完整 .config 固化（354 包，已刷机验收），杜绝 DDNS/usbutils 被 defconfig
+#     二次解算收敛掉的老坑。
+#   - 不保留 design 主题：extra.config 里把 CONFIG_PACKAGE_luci-theme-design 与
+#     CONFIG_DEFAULT_luci-theme-design 显式置 not set，默认主题保留 bootstrap。
+#     配置层加 assert_not_y、产物层 FORBID_PKGS 双重拦截，防依赖链把它拉回。
+#   - REPO_REF 抬到当时最新 next HEAD；日常更新由 auto-track-zwrt-upstream.yml
+#     每日 19:00 UTC 派发 source_ref 覆盖，本值只作 push/手动构建的默认值。
 #=================================================
 
 name: Build ZWRT G7615AV5
@@ -150,7 +160,7 @@ env:
   # 的对账前提失效。此次统一抬到 next af95d23c（atom 2026-12-14T05:50:14Z），
   # 与 zwrt-next.last-built-ref 同为该 HEAD；auto-track 每次调度会继续把基线推到届时 HEAD，
   # 手动 Run 请显式传 source_ref，否则编到本 pin。
-  REPO_REF: 78e5fc46621810b202eeb6c47ecd5113c77684b6
+  REPO_REF: 18b484bb2ec1b400af708a9f6201edaf6560519f
   CONFIG_FILE: zwrt-g7615av5-extra.config
   REQUIRED_PKGS: zwrt-g7615av5-required-packages.txt
   # 产物层校验目标。EXPECT_BOARD 取自 DTS 根节点 compatible 的第一项。
@@ -400,6 +410,16 @@ jobs:
             FAILAT=1
           fi
         }
+        # 用户 2026-12-19 要求：不保留 design 主题。DEFAULT 链可能在 defconfig
+        # 把它拉回，这里显式卡死；bootstrap 作为默认主题必须保留。
+        assert_not_y() {
+          if grep -qx "CONFIG_$1=y" .config; then
+            echo "FATAL: CONFIG_$1 被选中（$2）—— 用户要求排除"
+            FAILAT=1
+          else
+            echo "  ✓ CONFIG_$1 未选中"
+          fi
+        }
         assert_y TARGET_zte                                "目标板型没选上"
         assert_y TARGET_zte_zx279133                       "子目标没选上"
         assert_y TARGET_zte_zx279133_DEVICE_zte_g7615av5    "G7615AV5 设备没选上 —— 产物里不会有它的镜像"
@@ -409,6 +429,8 @@ jobs:
         assert_y PACKAGE_zram-swap                          "zram-swap 缺失（本线诉求）"
         assert_y PACKAGE_luci-app-prism                     "Prism 代理控制器缺失（DEFAULT:=n, 必须显式开）"
         assert_y PACKAGE_kmod-npu-tun                       "NPU TUN 直通驱动缺失 —— Prism 数据面无硬件加速"
+        assert_not_y PACKAGE_luci-theme-design              "design 主题未排除 —— 用户要求不保留"
+        assert_y PACKAGE_luci-theme-bootstrap               "bootstrap 默认主题缺失 —— design 移除后无可用主题"
         # 带 Wi-Fi 就必须带 AP 本体。这条断言是 Run #3 失败的直接补丁:
         # 没有它, wpad 掉了要等 53 分钟编译完才在产物层发现。
         if [ "${WIFI:-mtwifi}" != "none" ]; then
@@ -534,8 +556,10 @@ jobs:
         REQUIRED_PKGS: zwrt-g7615av5-required-packages.txt
         # 标准 kmod-tun 常驻禁用：它与 kmod-npu-tun 互斥，进产物就说明
         # Prism 的 TUN 数据面退化成软转发（详见 extra.config §代理）。
+        # luci-theme-design：用户 2026-12-19 要求不保留，产物层再拦一道，
+        # 防依赖链在 defconfig 把它 select 回来（.config 看着关掉≠产物里没有）。
         # 共用脚本用 "^pkg " 行首精确匹配，不会误伤 kmod-npu-tun。
-        FORBID_PKGS: kmod-tun
+        FORBID_PKGS: kmod-tun luci-theme-design
         SOURCE_URL: ${{ env.REPO_URL }}
         SOURCE_REF: ${{ env.SOURCE_REF }}
       # 取舍：这里改为委托 scripts/verify-zwrt-g7615av5.sh，不再内联校验。
