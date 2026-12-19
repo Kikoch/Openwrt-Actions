@@ -1,4 +1,4 @@
-# ZWRT ZXHN F7005MV3 构建的关键包清单 (产物层校验用)
+# ZWRT ZXHN F7005MV3（机型） 构建的关键包清单 (产物层校验用)
 # 这些包必须出现在固件的 *.manifest 里, 否则 verify-firmware.sh 判定失败,
 # 不上传 artifact、不发布 Release。
 #
@@ -11,7 +11,7 @@
 
 # PON 全栈 (光口失效 = 这台机器失去意义)
 # 来源: ZTE_ONU_COMMON_PACKAGES (target/linux/zte/image/pon-onus.mk)
-# F7005MV3 的 profile 就定义在 pon-onus.mk 里, 直接继承这套 DEVICE_PACKAGES。
+# F7005MV3（机型） 的 profile 就定义在 pon-onus.mk 里, 直接继承这套 DEVICE_PACKAGES。
 kmod-zte-npu-pon
 kmod-zte-direct-ge
 zte-pon-tools
@@ -49,7 +49,7 @@ luci-mod-admin-full
 firewall4
 
 # ZTE 统一 Mesh 控制器 (上游 78e5fc46: 3.0.0 大版本; 原 2563fa1e 2.2.0, 新增 HMAC 签名控制信道)
-# F7005MV3 的 profile 定义在 image/pon-onus.mk 里，DEVICE_PACKAGES 不含
+# F7005MV3（机型） 的 profile 定义在 image/pon-onus.mk 里，DEVICE_PACKAGES 不含
 # zte-meshd / luci-app-zte-mesh。所以这两个包只能由 extra.config 的
 # CONFIG_PACKAGE_*=y 显式带入（与 V2 做法一致，AV5 的 board mk 自带）。
 # 本机无射频，运行时默认不启用；列入校验只为保证包确实编进了镜像，

@@ -27,7 +27,7 @@ SRC="${SRC_DIR:-openwrt}"
 # ---------------------------------------------------------------
 # 1. 源码层: board.mk DEVICE_PACKAGES 含 mesh + FTTR 四个包
 #
-# G7615AV5 独占能力：F7005MV3 / G7615V2 / F7615UV3b 同 Target 的
+# G7615AV5 独占能力：F7005MV3（机型） / G7615V2 / F7615UV3b 同 Target 的
 # board.mk DEVICE_PACKAGES 均不含以下四个包。
 # ---------------------------------------------------------------
 MK="$SRC/target/linux/zte/image/boards/community/zte_g7615av5.mk"

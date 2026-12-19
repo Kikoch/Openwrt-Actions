@@ -61,7 +61,7 @@ ip-full
 ca-bundle
 uclient-fetch
 
-# DDNS（DNSPod, 从 LsWrt 迁移; LsWrt service_name=dnspod.cn v1 API）
+# DDNS（DNSPod, 从 <hostname> 迁移; <hostname> service_name=dnspod.cn v1 API）
 # ddns-scripts-dnspod = ddns-scripts 主包子包(连字符无后缀), 装 dnspod.cn.json+update_dnspod_cn.sh。
 # ⚠ 不是 net/ddns-scripts_dnspod/ 独立目录(那个 PKG_NAME=ddns-scripts-dnspod-COM 针对 dnspod.com)。
 # 迁移脚本 §E 依赖。i18n 包不进校验清单(LUCI_LANG_zh_Hans 已开自动派生)。
@@ -94,7 +94,7 @@ wireless-regdb
 # 只有 kmod-zte-zx279201 / kmod-mt7915e / kmod-mt7916-firmware / wpad-openssl /
 # zte-wlan-caldata; 带 zte-meshd + luci-app-zte-mesh 的是同目录的
 # zte_g7615av5.mk。所以 V2 的 mesh 只能由 zwrt-g7615v2-extra.config 的
-# CONFIG_PACKAGE_*=y 显式带入 (与 F7005MV3 的做法一致)。
+# CONFIG_PACKAGE_*=y 显式带入 (与 F7005MV3（机型） 的做法一致)。
 # 列进必检清单是**产物层兜底**: 若上游 pin 退回到不含 package/zte/zte-meshd
 # 的旧 ref, defconfig 会把该符号静默丢弃, 编译照过、mesh 页面却是空的 ——
 # 这一步能在产物校验时立刻抓住, 不用等刷机才发现。

@@ -1,0 +1,289 @@
+# 三条 ZWRT 线共用的构建骨架（workflow_call，2026-12-19 抽取）。
+# 设备差异由 inputs.device 在 "Resolve device profile" 步骤统一推导。
+# 修改本文件不会自动触发任何构建（不在任何 push.paths 里）——
+# 改完需手动 dispatch 一条线验证，三条线各自 wrapper 见 build-zwrt-*.yml。
+name: Reusable ZWRT build (ZX279133)
+env:
+  REPO_URL: https://github.com/fxfall/ZWRT
+  DEVICE: ${{ inputs.device }}
+  CONFIG_FILE: ${{ inputs.config_file }}
+  REQUIRED_PKGS: ${{ inputs.required_pkgs }}
+  SOURCE_REF: ${{ inputs.source_ref }}
+  WIFI_CHOICE: ${{ inputs.wifi }}
+  TZ: Asia/Shanghai
+  UPLOAD_FIRMWARE: 'true'
+permissions:
+  contents: write
+  actions: write
+jobs:
+  build:
+    runs-on: ${{ vars.ZWRT_RUNNER || 'ubuntu-24.04' }}
+    if: github.event_name != 'push' || github.event.repository.owner.id == github.event.sender.id
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v5
+    - name: Free build space
+      run: "df -hT /\nsudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \\\n            /usr/share/swift /opt/hostedtoolcache /usr/local/share/boost \\\n            /opt/az /usr/local/.ghcup\n\
+        sudo apt-get clean\nsudo docker image prune -af >/dev/null 2>&1 || true\ndf -hT /\n"
+    - name: Initialization environment
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: "sudo apt-get update\nsudo apt-get install -y --no-install-recommends \\\n  asciidoc autoconf automake autopoint binutils bison build-essential \\\n  bzip2 ccache clang cmake cpio curl device-tree-compiler\
+        \ flex gawk \\\n  gettext git g++-multilib gcc-multilib gperf help2man intltool \\\n  libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \\\n  libmpfr-dev libncurses-dev libpython3-dev\
+        \ libreadline-dev libssl-dev \\\n  libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \\\n  python3 python3-docutils python3-pip python3-ply python3-pyelftools \\\n  qemu-utils re2c\
+        \ rsync scons squashfs-tools subversion swig texinfo \\\n  uglifyjs unzip wget xmlto xxd zlib1g-dev zstd\nsudo timedatectl set-timezone \"$TZ\"\nsudo mkdir -p /workdir\nsudo chown $USER:$GROUPS\
+        \ /workdir\n"
+    - name: Clone ZWRT source code (pinned)
+      working-directory: /workdir
+      run: 'df -hT $PWD
+
+        REF="$SOURCE_REF"
+
+        [ -z "$REF" ] && REF="${{ inputs.repo_ref }}"
+
+        echo "Building from: $REF"
+
+        git clone $REPO_URL openwrt
+
+        cd openwrt
+
+        git checkout -q $REF
+
+        # 记下实际 commit：source_ref 输入可能传分支名，事后要能对账
+
+        echo "SOURCE_REF=$(git rev-parse HEAD)" >> $GITHUB_ENV
+
+        ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
+
+        '
+    - name: Resolve device profile
+      shell: bash
+      run: "set -euo pipefail\ncase \"$DEVICE\" in\n  g7615v2)\n    echo \"EXPECT_PROFILE=zte_g7615v2\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,g7615v2\" >> \"$GITHUB_ENV\"\n    echo \"DEVICE_SYMBOL=CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615v2\"\
+        \ >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-g7615v2.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=scripts/board-patch-g7615v2.sh\" >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=zte-meshd\
+        \ luci-app-zte-mesh zte-fttrd luci-app-zte-fttr kmod-i2c-gpio\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=5\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh_fttr\" >> \"$GITHUB_ENV\"\n    echo\
+        \ \"DESIGN_ASSERT=no\" >> \"$GITHUB_ENV\"\n    ;;\n  g7615av5)\n    echo \"EXPECT_PROFILE=zte_g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"\
+        DEVICE_SYMBOL=CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-g7615av5.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=scripts/board-patch-g7615av5.sh\"\
+        \ >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=zte-meshd luci-app-zte-mesh\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=2\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh\" >> \"$GITHUB_ENV\"\n \
+        \   echo \"DESIGN_ASSERT=yes\" >> \"$GITHUB_ENV\"\n    ;;\n  f7005mv3)\n    echo \"EXPECT_PROFILE=zte_f7005mv3\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,f7005mv3\" >> \"$GITHUB_ENV\"\n \
+        \   echo \"DEVICE_SYMBOL=CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3\" >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-f7005mv3.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=\"\
+        \ >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=zte-meshd luci-app-zte-mesh\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=2\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh\" >> \"$GITHUB_ENV\"\n \
+        \   echo \"DESIGN_ASSERT=no\" >> \"$GITHUB_ENV\"\n    ;;\n  *) echo \"::error::未知 DEVICE '$DEVICE'\" >&2; exit 1 ;;\nesac"
+    - name: Cache downloads (dl/)
+      uses: actions/cache@v4
+      with:
+        path: /workdir/openwrt/dl
+        key: zwrt-dl-${{ inputs.repo_ref }}-${{ inputs.device }}
+        restore-keys: 'zwrt-dl-
+
+          '
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: /workdir/openwrt/.ccache
+        key: zwrt-ccache-${{ inputs.repo_ref }}-${{ inputs.device }}-${{ hashFiles(inputs.config_file) }}
+        restore-keys: zwrt-ccache-${{ inputs.repo_ref }}-${{ inputs.device }}-
+    - name: Load feeds
+      run: "# ZWRT 的 feeds.conf.default 已用 ^<sha> 钉死 4 个 feed（packages /\n# luci(fxfall fork) / routing / telephony），直接用它。\n# 本线**不提供** feeds 覆盖文件: 多一份就是第二份真相。\nif grep -nE '^#[[:space:]]*$' openwrt/feeds.conf.default;\
+        \ then\n  echo \"FATAL: feeds.conf.default 含只有 # 的行, scripts/feeds 会解析失败 (exit 25)\"\n  exit 1\nfi\nawk '!/^[[:space:]]*#/ && NF {print \"  \" $0}' openwrt/feeds.conf.default | head -20\n"
+    - name: Update and install feeds
+      run: "cd openwrt\n# --- feeds pin 纠偏（issue #53 验证绕路，da1043e 仍需）---\n# ZWRT feeds.conf.default 把 luci 钉到 960e733，但该 commit 在\n# fxfall/luci 上不存在（GitHub API \"No commit found\"，主仓 pin 了未同步推），\n# feeds\
+        \ update 阶段 https fetch 报 \"upload-pack: not our ref\" 退出 1。\n# d1117ac = cf4a63fcd8 钉的 luci（已验证可编），且现仍是 fxfall/luci master HEAD。\n# 我们需要的 luci-app-zte-mtwifi / luci-app-prism 在 ZWRT 主仓 package/zte/，不在此\
+        \ feed。\nif grep -q '^src-git luci https://github.com/fxfall/luci.git^960e733' feeds.conf.default; then\n  sed -i 's#fxfall/luci\\.git\\^960e733f62e13134ecd935bd73a9f36a48be453f#fxfall/luci.git^d1117ac42607d66920a595b5ff27241029449877#'\
+        \ feeds.conf.default\n  echo \"feeds pin 纠偏: luci 960e733(上游失效) -> d1117ac(fxfall/luci master HEAD)\"\nelse\n  echo \"feeds pin 纠偏: SKIP (luci 行已非 960e733，可能上游已修，按原样继续)\"\nfi\nawk '!/^[[:space:]]*#/\
+        \ && NF {print \"  \" $0}' feeds.conf.default | head\n./scripts/feeds update -a\n./scripts/feeds install -a\n"
+    - name: Apply board patches (device-specific)
+      shell: bash
+      run: "set -euo pipefail\nif [ -z \"${BOARD_PATCH:-}\" ]; then\n  echo \"本设备无 board patch，跳过\"\nelse\n  cd openwrt\n  bash \"$GITHUB_WORKSPACE/$BOARD_PATCH\"\nfi"
+    - name: Prepare config (extra.config -> .config -> defconfig)
+      shell: bash
+      env:
+        WIFI: ${{ inputs.wifi || 'mt76' }}
+      run: "cd openwrt\ncp \"$GITHUB_WORKSPACE/$CONFIG_FILE\" .config\necho \"=== 第一轮 defconfig ===\"\nmake defconfig\n# --- Wi-Fi 驱动三选一，在 defconfig 之后统一裁决 ---\n# 先剔掉 extra.config 里带进来的所有 wifi 相关行，再按输入追加，\n\
+        # 这样 extra.config 与 dispatch 输入不会互相打架。\n# 注意 wpad-openssl **不在**剔除列表里: 它是三条路线都要的 AP 本体,\n# 由 extra.config 独家提供（cp 进来后一直存活），本段不再重复追加。\n# Run #3 (47351688866) 的坑是当时把它一起 grep -v 掉了、分支又没补回来,\n# 编译 53\
+        \ 分钟全通过、manifest 里没有 wpad-openssl, 最后死在产物校验。\n# 现在改成\"extra.config 唯一来源 + assert_y 兜底\", 既不会漏, 也不会在\n# .config 里写两遍（同值覆盖无害, 但手维护的两份清单容易再踩）。\ngrep -vE 'CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7916-firmware|zte-mtwifi-support|zte-wlan-caldata|kmod-zte-mt7916-mtwifi|luci-app-zte-mtwifi|luci-i18n-zte-mtwifi-zh-cn)'\
+        \ \\\n  .config > .config.wifi && mv .config.wifi .config\n# 注意: 这里不能用 heredoc 追加 —— run 是 YAML 块标量，heredoc 正文\n# 顶到第 1 列会把块标量提前截断，整份 workflow 变成非法 YAML。\n# 统一用 printf，所有行保持在块缩进之内。\ncase \"$WIFI\"\
+        \ in\n  mt76)\n    echo \"Wi-Fi: 原生 mt76（上游 2026-12-10 起 G7615V2 默认方案，caldata 由 zte-wlan-caldata 提取）\"\n    echo \"::warning::master 已切原生 mt76 且退役 mtwifi；若构建失败先查 zte-wlan-caldata 包是否随 board.mk DEVICE_PACKAGES\
+        \ 带入\"\n    printf '%s\\n' \\\n      'CONFIG_PACKAGE_kmod-mt7915e=y' \\\n      'CONFIG_PACKAGE_kmod-mt7916-firmware=y' \\\n      'CONFIG_PACKAGE_zte-wlan-caldata=y' \\\n      '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi\
+        \ is not set' \\\n      '# CONFIG_PACKAGE_wpad-basic-mbedtls is not set' \\\n      '# CONFIG_PACKAGE_wpad-basic-wolfssl is not set' \\\n      '# CONFIG_PACKAGE_wpad-mbedtls is not set' \\\n    \
+        \  '# CONFIG_PACKAGE_wpad-wolfssl is not set' >> .config\n    ;;\n  mtwifi)\n    echo \"FATAL: mtwifi 整包已在上游 12-10 退役（bc411d59），新 master 上不可选；请用 wifi=mt76\" >&2\n    exit 1\n    ;;\n  none)\n  \
+        \  echo \"Wi-Fi: 不带（仅验证平台；本机将失去无线）\"\n    printf '%s\\n' \\\n      '# CONFIG_PACKAGE_kmod-mt7915e is not set' \\\n      '# CONFIG_PACKAGE_kmod-mt7916-firmware is not set' \\\n      '# CONFIG_PACKAGE_wpad-openssl\
+        \ is not set' \\\n      '# CONFIG_PACKAGE_zte-wlan-caldata is not set' \\\n      '# CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi is not set' >> .config\n    ;;\n  *)\n    echo \"FATAL: 未知 wifi 选择 '$WIFI'\"\
+        \n    exit 1\n    ;;\nesac\necho \"WIFI_CHOICE=$WIFI\" >> $GITHUB_ENV\necho \"=== 第二轮 defconfig ===\"\nmake defconfig\n\n# --- 必要的配置层断言（早失败，省 3 小时）---\nFAILAT=0\nassert_not_y() {\n  if grep -qx\
+        \ \"CONFIG_$1=y\" .config; then\n    echo \"FATAL: CONFIG_$1 被选中（$2）—— 用户要求排除\"\n    FAILAT=1\n  else\n    echo \"  ✓ CONFIG_$1 未选中\"\n  fi\n}\nassert_y() {\n  if grep -qx \"CONFIG_$1=y\" .config;\
+        \ then\n    echo \"  ✓ CONFIG_$1=y\"\n  else\n    echo \"FATAL: CONFIG_$1 不是 y（$2）\"\n    FAILAT=1\n  fi\n}\nassert_y TARGET_zte                                \"目标板型没选上\"\nassert_y TARGET_zte_zx279133\
+        \                       \"子目标没选上\"\nassert_y \"${DEVICE_SYMBOL#CONFIG_}\"                 \"$DEVICE 设备没选上 —— 产物里不会有它的镜像\"\nassert_y TARGET_ROOTFS_INITRAMFS                   \"没开 ramdisk，首刷的 initramfs.itb\
+        \ 不会生成\"\nassert_y TARGET_ROOTFS_INITRAMFS_SEPARATE           \"没开分离 ramdisk，FIT 里塞不进 initrd\"\nassert_y PACKAGE_kmod-zram                          \"zram 内核模块缺失（本线诉求）\"\nassert_y PACKAGE_zram-swap\
+        \                          \"zram-swap 缺失（本线诉求）\"\nassert_y PACKAGE_luci-app-prism                     \"Prism 代理控制器缺失（DEFAULT:=n, 必须显式开）\"\nassert_y PACKAGE_kmod-npu-tun                       \"\
+        NPU TUN 直通驱动缺失 —— Prism 数据面无硬件加速\"\nif [ \"$DESIGN_ASSERT\" = \"yes\" ]; then\n  assert_not_y PACKAGE_luci-theme-design              \"design 主题未排除 —— 用户要求不保留\"\n  assert_y PACKAGE_luci-theme-bootstrap\
+        \               \"bootstrap 默认主题缺失\"\nfi\n# 带 Wi-Fi 就必须带 AP 本体。这条断言是 Run #3 失败的直接补丁:\n# 没有它, wpad 掉了要等 53 分钟编译完才在产物层发现。\nif [ \"${WIFI:-mtwifi}\" != \"none\" ]; then\n  assert_y PACKAGE_wpad-openssl\
+        \                     \"wpad-openssl 未开 —— 驱动装上也开不出热点\"\nfi\n\n# 标准 kmod-tun 与 kmod-npu-tun 互斥：前者走不到 ndo_xdp_xmit。\n# npu-tun 虽然 PROVIDES:=kmod-tun，但两份都开会让实际加载的驱动不确定。\nif grep -qx 'CONFIG_PACKAGE_kmod-tun=y'\
+        \ .config; then\n  echo \"FATAL: 标准 kmod-tun 与 kmod-npu-tun 同时开启 —— TUN 加速失效\"\n  FAILAT=1\nfi\n\n# 同一 target 下多个 DEVICE 会被 defconfig 收敛成最后一个，最后产物里\n# 可能根本没有 G7615V2。这里明确禁止同族其它设备。\nDEVCNT=$(grep\
+        \ -c '^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y' .config || true)\nif [ \"$DEVCNT\" != \"1\" ]; then\n  echo \"FATAL: 选了 $DEVCNT 个设备（应为 1）—— defconfig 会收敛，产物可能不对\"\n  grep '^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y'\
+        \ .config || true\n  FAILAT=1\nfi\nif grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615=y' .config; then\n  echo \"FATAL: 一代 G7615（ZX279132）被同时选中，与本机 0x01700000 布局冲突\"\n  FAILAT=1\nfi\n[ \"\
+        $FAILAT\" -eq 0 ] || exit 1\necho \"=== 配置断言全部通过 ===\"\ngrep -E 'CONFIG_TARGET_zte|CONFIG_PACKAGE_(kmod-zram|zram-swap|luci-app-prism|kmod-npu-tun|kmod-tun|kmod-nft-tproxy|kmod-mt7915e|kmod-zte-mt7916-mtwifi|zte-mtwifi-support)'\
+        \ .config | sort\n"
+    - name: Download package
+      id: package
+      run: 'cd openwrt
+
+        make download -j8
+
+        find dl -size -1024c -exec ls -l {} \;
+
+        find dl -size -1024c -exec rm -f {} \;
+
+        '
+    - name: Compile the firmware
+      id: compile
+      shell: bash
+      env:
+        CCACHE_DIR: /workdir/openwrt/.ccache
+        CCACHE_MAXSIZE: 1500M
+        CCACHE_COMPILERCHECK: content
+      run: "cd openwrt\nJOBS=$(( $(nproc) + 1 ))\necho \"$(nproc) vCPU -> make -j$JOBS\"\nLOG=/tmp/zwrt-build.log\n: > \"$LOG\"\nts() { date -u '+%H:%M:%S'; }\ndf -hT / | tail -1\n\nrc=0\necho \"### [$(ts)]\
+        \ make -j$JOBS 开始\"\nif make -j\"$JOBS\" 2>&1 | tee \"$LOG\"; then\n  echo \"### [$(ts)] make 一次通过\"\nelse\n  # 不做全树 make -j1 兜底（那会把剩余活儿全部串行化，30 分钟能变 3 小时）。\n  # 从日志抓失败的包，定点重编，再补完剩余目标。\n  echo \"\
+        ### [$(ts)] make -j$JOBS 失败, 转入定点重编\"\n  FAILED=\"$(grep -oE 'package/[^ ]+ failed to build' \"$LOG\" | sed 's/ failed to build//' | sort -u || true)\"\n  if [ -z \"$FAILED\" ]; then\n    echo \"\
+        ### 日志里没抓到 'failed to build', 原样重试一次\"\n    make -j\"$JOBS\" 2>&1 | tee -a \"$LOG\" || rc=$?\n  else\n    echo \"### 失败包: $(printf '%s ' $FAILED)\"\n    for p in $FAILED; do\n      echo \"### [$(ts)]\
+        \ 定点重编 $p\"\n      make \"$p/compile\" V=s -j1 2>&1 | tee -a \"$LOG\" \\\n        || echo \"### $p 定点重编未通过, 先跑完剩余目标再定论\"\n    done\n    echo \"### [$(ts)] 定点重编结束, 补完剩余目标\"\n    make -j\"$JOBS\"\
+        \ 2>&1 | tee -a \"$LOG\" || rc=$?\n  fi\nfi\n\nif [ \"$rc\" -ne 0 ]; then\n  echo \"### [$(ts)] 编译最终失败\"\n  set +e\n  echo \"===== 编译失败: 摘要 =====\"\n  grep -E '^[[:space:]]*ERROR: package/.* failed\
+        \ to build' \"$LOG\" | sort -u | while IFS= read -r line; do\n    echo \"::error::${line#*ERROR: }\"\n  done\n  echo \"===== 失败包附近的报错 (去重后至多 30 行) =====\"\n  grep -nE '^[[:space:]]*ERROR: package/.*\
+        \ failed to build' \"$LOG\" | tail -1 | cut -d: -f1 | {\n    IFS= read -r ln && awk -v ln=\"$ln\" 'NR>=ln-60 && NR<=ln' \"$LOG\"\n  } | grep -E 'Error [0-9]+|No such|No required|no required|failed|cannot\
+        \ find|Permission denied' | sort -u | head -30\n  echo \"===== 日志最后 150 行 =====\"\n  tail -150 \"$LOG\"\n  exit 1\nfi\necho \"### [$(ts)] 编译完成\"\ndf -hT / | tail -1\nccache -s 2>/dev/null || true\n\
+        \n# DEVICE_NAME 必须单行 —— 多行写进 $GITHUB_ENV 会被 runner 拒绝\n# (\"Invalid format\")，并把整个编译步骤判失败，后面 verify/上传全被 skip。\nDEVICE_LIST=\"$(grep '^CONFIG_TARGET.*DEVICE.*=y' .config 2>/dev/null | sed -r 's/.*DEVICE_(.*)=y/\\\
+        1/' | sort -u || true)\"\nDEVICE_OUT=\"\"\nif printf '%s\\n' \"$DEVICE_LIST\" | grep -qx '${{ env.EXPECT_PROFILE }}'; then\n  DEVICE_OUT='${{ env.EXPECT_PROFILE }}'\nelse\n  DEVICE_OUT=\"$(printf\
+        \ '%s\\n' \"$DEVICE_LIST\" | head -1)\"\nfi\nif [ -z \"$DEVICE_OUT\" ]; then\n  echo \"::warning::.config 里没有 CONFIG_TARGET.*DEVICE.*=y, 退回 EXPECT_PROFILE\"\n  DEVICE_OUT='${{ env.EXPECT_PROFILE\
+        \ }}'\nfi\necho \"构建设备: $DEVICE_OUT (全部命中: $(printf '%s' \"$DEVICE_LIST\" | tr '\\n' ' '))\"\necho \"DEVICE_NAME=$DEVICE_OUT\" >> $GITHUB_ENV\necho \"FILE_DATE=$(date +\"%Y%m%d%H%M\")\" >> $GITHUB_ENV\n"
+    - name: Verify firmware (源码层 + 产物层校验)
+      id: verify
+      if: inputs.skip_verify != 'yes'
+      env:
+        SRC_DIR: openwrt
+        EXPECT_PROFILE: ${{ env.EXPECT_PROFILE }}
+        EXPECT_BOARD: ${{ env.EXPECT_BOARD }}
+        REQUIRED_PKGS: ${{ inputs.required_pkgs }}
+        FORBID_PKGS: ${{ env.WIFI_CHOICE == 'mt76' && 'kmod-zte-mt7916-mtwifi zte-mtwifi-support luci-app-zte-mtwifi kmod-tun' || 'kmod-mt7915e kmod-mt7916-firmware kmod-zte-mt7916-mtwifi kmod-tun' }}
+        SOURCE_URL: ${{ env.REPO_URL }}
+        SOURCE_REF: ${{ env.SOURCE_REF }}
+      run: "set -euo pipefail\n# 按 wifi 选择剔除/替换无线栈条目。wifi=none 时产物里本来就没有\n# mt76，拿 mt76 的清单去卡必然失败（与 V2 线同一处理）。\nWIFI=\"${WIFI_CHOICE:-mt76}\"\ncase \"$WIFI\" in\n  mt76)\n    grep -vE 'kmod-zte-mt7916-mtwifi|zte-mtwifi-support|luci-app-zte-mtwifi'\
+        \ \\\n      \"$REQUIRED_PKGS\" > /tmp/req.txt ;;\n  none)\n    grep -vE 'kmod-mt7915e|kmod-mt7916-firmware|zte-wlan-caldata|wpad-openssl' \\\n      \"$REQUIRED_PKGS\" > /tmp/req.txt ;;\n  *)\n \
+        \   echo \"FATAL: 未知 WIFI_CHOICE '$WIFI'\" >&2; exit 1 ;;\nesac\necho \"=== 生效版必需包 ($WIFI) ===\"\ngrep -vE '^#|^$' /tmp/req.txt | tr '\\n' ' '; echo\nexport REQUIRED_PKGS=/tmp/req.txt\nbash \"$VERIFY_SCRIPT\"\
+        \n"
+    - name: Check space usage
+      if: (!cancelled())
+      run: df -hT
+    - name: Collect ZTE mesh/fttr apks
+      id: collect_apk
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
+      run: "set -eu\nOUT=\"$GITHUB_WORKSPACE/zwrt-mesh-apk\"\nmkdir -p \"$OUT\"\nn=0\nwant=\"$APK_LIST\"\nfor p in $want; do\n  # 包产物不止一个目录：package/zte/* 属 base feed，apk 落在\n  # bin/packages/<arch>/<feed>/；kmod-*\
+        \ 属内核树，落在\n  # bin/targets/<target>/<subtarget>/packages/。只认后者会一个都搜不到。\n  f=$(find openwrt/bin -type f -name \"${p}-*.apk\" 2>/dev/null | sort | sed -n '1p')\n  if [ -z \"$f\" ]; then\n    echo\
+        \ \"::warning::openwrt/bin 下找不到 ${p}-*.apk\"\n    continue\n  fi\n  cp -v \"$f\" \"$OUT/\"\n  case \" $want \" in *\" $p \"*) n=$((n + 1)) ;; esac\ndone\necho \"collected $n/${APK_EXPECT} userspace\
+        \ apk(s)\"\nls -l \"$OUT\"\nif [ \"$n\" -lt \"$APK_EXPECT\" ]; then\n  # 镜像里到底有没有这些包，由 Verify firmware 的 manifest 校验负责。\n  # 这里只影响\"能不能单独分发 apk\"，不该把整条固件构建判死。\n  echo \"::warning::只收到 $n/${APK_EXPECT}\
+        \ 个用户态 apk，artifact 不完整\"\nfi\n"
+    - name: Upload ZTE mesh/fttr apks
+      uses: actions/upload-artifact@v5
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && steps.collect_apk.outcome == 'success' && !cancelled()
+      with:
+        name: ZWRT_${{ inputs.device }}_${{ env.ARTIFACT_SUFFIX }}_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        path: ${{ github.workspace }}/zwrt-mesh-apk
+    - name: Organize files
+      id: organize
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
+      run: 'cd openwrt/bin/targets/*/*
+
+        rm -rf packages
+
+        echo "FIRMWARE=$PWD" >> $GITHUB_ENV
+
+        '
+    - name: Upload firmware directory
+      uses: actions/upload-artifact@v5
+      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      with:
+        name: ZWRT_${{ inputs.device }}_firmware_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        path: ${{ env.FIRMWARE }}
+    - name: Create release
+      if: inputs.release == 'yes' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ZWRT_${{ inputs.device }}_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
+        files: ${{ env.FIRMWARE }}/*
+        body: 'ZWRT 云编译固件 - ZTE ZXHN ${{ inputs.device }} (ZX279133)
+
+          源码: fxfall/ZWRT @ ${{ env.SOURCE_REF }}
+
+          Wi-Fi: ${{ env.WIFI_CHOICE }}
+
+          代理: Prism (Mihomo + NPU TUN 直通；核心首次需联网自取)
+
+          编译时间: ${{ env.FILE_DATE }}
+
+          分区: kernel 16 MiB @0x1700000 + ubi 216 MiB @0x2700000（前 23 MiB 原厂校准区只读保留）
+
+
+          **首刷必读**
+
+          - `*initramfs*.itb` 先用串口 `loady` 灌入内存跑起来（U-Boot 网口只发不收，TFTP 不可用）
+
+          - 确认硬件正常后再 `sysupgrade` 写闪存
+
+          - 刷写会覆盖原厂 kernel1/kernel2/framework/framework1/plugin_data，回退只能靠全分区备份
+
+          已通过校验: profile ${{ env.EXPECT_PROFILE }} / 板名 ${{ env.EXPECT_BOARD }}
+
+          '
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    - name: Delete old workflow runs
+      uses: Mattraks/delete-workflow-runs@v2
+      with:
+        token: ${{ github.token }}
+        repository: ${{ github.repository }}
+        retain_days: 7
+        keep_minimum_runs: 3
+    - name: Remove old Releases
+      uses: dev-drprasad/delete-older-releases@v0.3.4
+      if: inputs.release == 'yes' && !cancelled()
+      with:
+        keep_latest: 3
+        delete_tags: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+'on':
+  workflow_call:
+    inputs:
+      device:
+        description: g7615v2 / f7005mv3 / g7615av5
+        required: true
+        type: string
+      repo_ref:
+        description: ZWRT pin
+        required: true
+        type: string
+      config_file:
+        description: extra.config 路径
+        required: true
+        type: string
+      required_pkgs:
+        description: 必检包清单路径
+        required: true
+        type: string
+      source_ref:
+        description: dispatch 覆盖 ref
+        required: false
+        type: string
+        default: ''
+      wifi:
+        description: mt76 / none
+        required: false
+        type: string
+        default: mt76
+      skip_verify:
+        description: yes/no
+        required: false
+        type: string
+        default: 'no'
+      release:
+        description: yes/no
+        required: false
+        type: string
+        default: 'no'

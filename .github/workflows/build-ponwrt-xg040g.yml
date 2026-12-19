@@ -54,7 +54,7 @@ on:
         required: false
         default: ""
       pin_feeds:
-        description: "固定 feeds 到 ponwrt-feeds.conf 的旧提交 (默认 no=跟随上游 HEAD)"
+        description: "固定 feeds 到 configs/ponwrt/ponwrt-feeds.conf 的旧提交 (默认 no=跟随上游 HEAD)"
         required: false
         default: "no"
         type: choice
@@ -94,11 +94,11 @@ on:
       - main
       - master
     paths:
-      - "ponwrt-extra.config"
-      - "ponwrt-diy-part1.sh"
-      - "ponwrt-diy-part2.sh"
-      - "ponwrt-feeds.conf"
-      - "ponwrt-required-packages.txt"
+      - "configs/ponwrt/ponwrt-extra.config"
+      - "configs/ponwrt/ponwrt-diy-part1.sh"
+      - "configs/ponwrt/ponwrt-diy-part2.sh"
+      - "configs/ponwrt/ponwrt-feeds.conf"
+      - "configs/ponwrt/ponwrt-required-packages.txt"
       # 用本线专属入口, 不要写共用的 scripts/verify-firmware.sh:
       # paths 是 OR 语义, 共用文件会让改一次校验把 TR3000 线也拉起来
       # (它单次 3.5 小时)。
@@ -107,22 +107,22 @@ on:
       - "patches/airoha-kernel/**"
       - "patches/airoha-xpon/**"
       - "scripts/apply-pon-driver-patches.sh"
-      # REPO_REF / 注入逻辑都在这个文件里, 改 pin 必须触发构建。
-      # 之前漏了这条 -> 看门狗 bump pin 后只能靠 gh workflow run 单条路径,
-      # 一旦那条 dispatch 失效就静默失联 (2026-11-04..11-10 pin 6 天没动)。
+      # 2026-12-19: pin 外置到 refs/ponwrt.last-built-ref（看门狗只写这个文件，
+      # 不再 push workflow 文件）。手动改 pin 必须触发构建。
+      - "refs/ponwrt.last-built-ref"
+      # 注入逻辑仍在本文件里, 改它也要真编一次。
       # 本文件是本线专属, TR3000 的 paths 不含它, 不会误拉起那条 3.5h 线。
       - ".github/workflows/build-ponwrt-xg040g.yml"
 
 env:
   REPO_URL: https://github.com/pbs05/ponwrt
-  # 上游 master HEAD (2026-11-08, airoha: fix debug format specifiers)。
-  # auto-build-ponwrt.yml 每 6h 自动维护; 2026-11-10 由 03c1345447 手动抬升。
-  REPO_REF: d9dd3a49f7bb7661c01e9c57c9e2aac2a1114b3e
-  CONFIG_FILE: ponwrt-extra.config
-  DIY_P1_SH: ponwrt-diy-part1.sh
-  DIY_P2_SH: ponwrt-diy-part2.sh
-  FEEDS_CONF: ponwrt-feeds.conf
-  REQUIRED_PKGS: ponwrt-required-packages.txt
+  # pin 唯一真相源 = refs/ponwrt.last-built-ref（2026-12-19 外置）。
+  # auto-build-ponwrt.yml 每 6h 维护该文件；手动 dispatch 的 source_ref 可覆盖。
+  CONFIG_FILE: configs/ponwrt/ponwrt-extra.config
+  DIY_P1_SH: configs/ponwrt/ponwrt-diy-part1.sh
+  DIY_P2_SH: configs/ponwrt/ponwrt-diy-part2.sh
+  FEEDS_CONF: configs/ponwrt/ponwrt-feeds.conf
+  REQUIRED_PKGS: configs/ponwrt/ponwrt-required-packages.txt
   # 产物层校验目标
   EXPECT_PROFILE: nokia_xg-040g-md-ubi
   EXPECT_BOARD: nokia,xg-040g-md-ubi
@@ -199,7 +199,13 @@ jobs:
       run: |
         df -hT $PWD
         REF="${{ github.event.inputs.source_ref }}"
-        [ -z "$REF" ] && REF="$REPO_REF"
+        if [ -z "$REF" ]; then
+          REF="$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/refs/ponwrt.last-built-ref")"
+        fi
+        if [ -z "$REF" ]; then
+          echo "::error::refs/ponwrt.last-built-ref 为空，无法确定源码 ref"
+          exit 1
+        fi
         echo "Building from: $REF"
         git clone $REPO_URL openwrt
         cd openwrt
@@ -215,12 +221,12 @@ jobs:
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/dl
-        key: ponwrt-dl-${{ hashFiles('ponwrt-feeds.conf') }}
+        key: ponwrt-dl-${{ hashFiles('configs/ponwrt/ponwrt-feeds.conf') }}
         restore-keys: |
           ponwrt-dl-
 
     - name: Cache ccache
-      # 配合 ponwrt-extra.config 里的 CONFIG_CCACHE=y。OpenWrt 的 CCACHE_DIR 默认落在
+      # 配合 configs/ponwrt/ponwrt-extra.config 里的 CONFIG_CCACHE=y。OpenWrt 的 CCACHE_DIR 默认落在
       # $(TOPDIR)/.ccache = /workdir/openwrt/.ccache。
       # 这是跨构建复用 C 编译结果的唯一手段 —— 只缓存 dl/ 的话, 工具链和几百个包
       # 每次都要从零编, 3.5 小时里绝大部分就耗在这。首次要多编一个 tools/ccache 4.13.3。
@@ -228,7 +234,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/.ccache
-        key: ponwrt-ccache-${{ hashFiles('ponwrt-feeds.conf', 'ponwrt-extra.config', 'ponwrt-diy-part2.sh') }}
+        key: ponwrt-ccache-${{ hashFiles('configs/ponwrt/ponwrt-feeds.conf', 'configs/ponwrt/ponwrt-extra.config', 'configs/ponwrt/ponwrt-diy-part2.sh') }}
         restore-keys: |
           ponwrt-ccache-
 
@@ -236,7 +242,7 @@ jobs:
       run: |
         # 默认 (含 push / 定时自动构建) 一律使用源码自带 feeds.conf.default,
         # 跟随上游 HEAD —— 与 pbs05/ponwrt 官方 CI 完全一致。
-        # 只有显式 pin_feeds=yes 才覆盖成 ponwrt-feeds.conf 里的旧提交 (复现用途)。
+        # 只有显式 pin_feeds=yes 才覆盖成 configs/ponwrt/ponwrt-feeds.conf 里的旧提交 (复现用途)。
         if [ "${{ github.event.inputs.pin_feeds }}" = "yes" ] && [ -e "$FEEDS_CONF" ]; then
           echo "pin_feeds=yes: 使用固定 feeds $FEEDS_CONF"
           cp "$FEEDS_CONF" openwrt/feeds.conf.default
@@ -326,7 +332,7 @@ jobs:
       # 一直到 verify 的源码断言才发现。写明 shell: bash 才会加 -o pipefail。
       shell: bash
       env:
-        # --- ccache（配合 ponwrt-extra.config 的 CONFIG_CCACHE=y）---
+        # --- ccache（配合 configs/ponwrt/ponwrt-extra.config 的 CONFIG_CCACHE=y）---
         # rules.mk 自己会 export CCACHE_BASEDIR / CCACHE_NOCOMPRESS, 这里只补它没设的。
         CCACHE_DIR: /workdir/openwrt/.ccache
         CCACHE_MAXSIZE: 1500M
@@ -425,7 +431,7 @@ jobs:
         #     luci-i18n-adblock-fast-zh-cn, 外加当年为它加的四个推荐组件
         #     gawk / grep / sed / coreutils-sort。判据: 这七个符号在
         #     configs/an7581.config 里全是 "is not set", 唯一打开它们的是本仓
-        #     ponwrt-extra.config; awk/grep/sed/sort 在 adblock-fast/Makefile 里是
+        #     configs/ponwrt/ponwrt-extra.config; awk/grep/sed/sort 在 adblock-fast/Makefile 里是
         #     `+!BUSYBOX_DEFAULT_xxx:` 条件依赖, busybox 自带时本来就不拉。
         #     2026-10-08 按需求移除。
         #   kmod-ovpn-backports: 上游 select 源 (openvpn) 未启用。
@@ -439,7 +445,7 @@ jobs:
         #   放进来会让 verify 步骤必然失败 (run #26 的教训)。
         # 2026-10-08 追加: 除 bootstrap 外的 5 个主题一律禁止出现在产物里。
         #   需求是"移除其余主题文件, 仅保留 bootstrap"。.config 层已在
-        #   ponwrt-extra.config 反向覆盖 + ponwrt-diy-part2.sh 硬断言,
+        #   configs/ponwrt/ponwrt-extra.config 反向覆盖 + configs/ponwrt/ponwrt-diy-part2.sh 硬断言,
         #   这里做产物层第三道 —— 主题包是真的会进 manifest 的,
         #   任何一路被 select 顶回来都会在这里判死。
         # 2026-11-10 按 16.1 实机基线追加六个: attendedsysupgrade 全家

@@ -7,9 +7,9 @@
 #
 # 触发方式:
 #   - 每日定时探测上游稳定分支, 有新提交才编译 (schedule)
-#   - push 修改 cudy-tr3000-extra.config / cudy-tr3000-diy-part2.sh
+#   - push 修改 configs/cudy-tr3000/cudy-tr3000-extra.config / configs/cudy-tr3000/cudy-tr3000-diy-part2.sh
 #   - 手动 workflow_dispatch (可强制 release)
-# 已编译版本记录: cudy-tr3000.last-built-ref (编译成功后自动回写)
+# 已编译版本记录: refs/cudy-tr3000.last-built-ref (编译成功后自动回写)
 #=================================================
 
 name: Build ImmortalWrt Cudy TR3000
@@ -43,9 +43,9 @@ on:
       - main
       - master
     paths:
-      - "cudy-tr3000-extra.config"
-      - "cudy-tr3000-diy-part2.sh"
-      - "cudy-tr3000-required-packages.txt"
+      - "configs/cudy-tr3000/cudy-tr3000-extra.config"
+      - "configs/cudy-tr3000/cudy-tr3000-diy-part2.sh"
+      - "configs/cudy-tr3000/cudy-tr3000-required-packages.txt"
       # 用本线专属入口, 不要写共用的 scripts/verify-firmware.sh:
       # paths 是 OR 语义, 共用文件会让改一次校验把 PonWrt 线也拉起来。
       - "scripts/verify-tr3000.sh"
@@ -70,10 +70,10 @@ concurrency:
 env:
   REPO_URL: https://github.com/ImmortalWrt/ImmortalWrt
   QMODEM_URL: https://github.com/FUjr/QModem.git
-  CONFIG_FILE: cudy-tr3000-extra.config
-  DIY_P2_SH: cudy-tr3000-diy-part2.sh
-  LAST_REF_FILE: cudy-tr3000.last-built-ref
-  REQUIRED_PKGS: cudy-tr3000-required-packages.txt
+  CONFIG_FILE: configs/cudy-tr3000/cudy-tr3000-extra.config
+  DIY_P2_SH: configs/cudy-tr3000/cudy-tr3000-diy-part2.sh
+  LAST_REF_FILE: refs/cudy-tr3000.last-built-ref
+  REQUIRED_PKGS: configs/cudy-tr3000/cudy-tr3000-required-packages.txt
   # 产物层校验目标: 一次构建只出一个 profile, 必须确认产物真的就是它
   # (曾因 make defconfig 收敛到 ubootmod, 产物里根本没有原厂分区的镜像)
   DEFAULT_PROFILE: cudy_tr3000-v1
@@ -160,7 +160,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/dl
-        key: tr3000-dl-${{ hashFiles('cudy-tr3000-extra.config', 'cudy-tr3000-diy-part2.sh') }}
+        key: tr3000-dl-${{ hashFiles('configs/cudy-tr3000/cudy-tr3000-extra.config', 'configs/cudy-tr3000/cudy-tr3000-diy-part2.sh') }}
         restore-keys: |
           tr3000-dl-
 

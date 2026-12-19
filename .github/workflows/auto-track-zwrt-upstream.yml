@@ -4,13 +4,14 @@
 # 「检测 + 三路派发」，不编译；实际构建仍走各设备自己的 workflow。
 #
 # 三台设备共用一个上游 HEAD 与两个基线文件：
-#   - G7615V2   -> verify-192-upstream / build-zwrt-g7615v2.yml
-#                  （pending: V2 待合回 main，见 verify-192-upstream diff 报告）
-#   - F7005MV3  -> main / build-zwrt-f7005mv3.yml (无 Wi-Fi，workflow 没有 wifi 输入，不要传)
+#   - G7615V2   -> main / build-zwrt-g7615v2.yml
+#                  （2026-12-19 起：main 已含 78e5fc46 原生 FTTR 接线与正向断言，
+#                    verify-192-upstream 分支停在 12-14，已冻结不再派发）
+#   - F7005MV3（机型）  -> main / build-zwrt-f7005mv3.yml (无 Wi-Fi，workflow 没有 wifi 输入，不要传)
 #   - G7615AV5  -> main / build-zwrt-g7615av5.yml
 #
-# 权威基线 zwrt-next.last-built-ref 记录「已成功派发编译」的 ZWRT next SHA。
-# 迁移期同时读取旧 g7615v2.last-built-ref（取两者中非空者；历史 run 对账用）。
+# 权威基线 refs/zwrt-next.last-built-ref 记录「已成功派发编译」的 ZWRT next SHA。
+# 迁移期同时读取旧 refs/g7615v2.last-built-ref（取两者中非空者；历史 run 对账用）。
 # 每次调度：HEAD 与基线相同则跳过；不同则先推进基线(避免重复派发)，再派发三路。
 # 基线推进用 [skip ci] 避免 commit 触发其它 workflow。
 #
@@ -47,8 +48,8 @@ jobs:
         run: |
           set -euo pipefail
           # 权威基线（新文件），迁移期兼容旧文件
-          NEW_STATE=zwrt-next.last-built-ref
-          OLD_STATE=g7615v2.last-built-ref
+          NEW_STATE=refs/zwrt-next.last-built-ref
+          OLD_STATE=refs/g7615v2.last-built-ref
           HEAD_SHA=$(gh api repos/fxfall/ZWRT/commits/next --jq '.sha')
           # 取两者中非空者：新文件优先
           NEW_SHA=$(tr -d '[:space:]' < "$NEW_STATE" 2>/dev/null || true)
@@ -88,13 +89,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # 只写权威基线。旧 g7615v2.last-built-ref 冻结不再更新：
+          # 只写权威基线。旧 refs/g7615v2.last-built-ref 冻结不再更新：
           # 三台设备共用同一上游 HEAD，用设备名命名的基线会被误读成「V2 专属」；
           # 但历史 run 的对账记录依赖它存在，所以保留文件、不删除。
-          echo "${{ steps.check.outputs.head }}" > zwrt-next.last-built-ref
+          echo "${{ steps.check.outputs.head }}" > refs/zwrt-next.last-built-ref
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add zwrt-next.last-built-ref
+          git add refs/zwrt-next.last-built-ref
           if git diff --cached --quiet; then
             echo "Baseline already current."
           else
@@ -139,14 +140,15 @@ jobs:
               FAILED=$((FAILED + 1))
             fi
           }
-          # V2: 走 verify-192-upstream 的本地适配线
-          # pending: main 上的 build-zwrt-g7615v2.yml 仍是旧 pin(2180cdb) + 本地
-          # SQM slot 注入补丁，没有 §7 下行 FTTR 接线与 mesh/fttr apk 收集；
-          # 分支线已抬到 c1c3b86b 并改为断言上游原生修复。合回 main 之前，
-          # 设备线的唯一真相在 verify-192-upstream。
-          dispatch build-zwrt-g7615v2.yml verify-192-upstream \
+          # V2: 2026-12-19 起回到 main。
+          # 旧注释说「main 是旧 pin 2180cdb + 本地 SQM patch，真相在
+          # verify-192-upstream」——已过期：main 的 V2 workflow 早在 12-15
+          # 就抬到 78e5fc46、删除本地 FTTR DTS patch（上游 DTS 原生接线），
+          # verify-zwrt-g7615v2.sh §2c 有完整正向 FTTR 断言；分支 08f43e1
+          # 停留在 12-14 的 c1c3b86b，反而更旧。分支冻结，不再派发。
+          dispatch build-zwrt-g7615v2.yml main \
             -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=no
-          # F7005MV3: 无 Wi-Fi（本机 wifi=0，无射频、无 wlan 分区）
+          # F7005MV3（机型）: 无 Wi-Fi（本机 wifi=0，无射频、无 wlan 分区）
           # ！该 workflow 的 workflow_dispatch 只有 source_ref / skip_verify / release
           # 三个输入，没有 wifi。任何 -f wifi=… 都会让 gh workflow run 以
           # "unexpected inputs" 422 失败，且不会派发成功。

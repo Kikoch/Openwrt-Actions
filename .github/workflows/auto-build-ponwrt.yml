@@ -3,9 +3,16 @@
 #
 # 职责:
 #   1. 每 6 小时检查 pbs05/ponwrt master HEAD
-#   2. 与 build-ponwrt-xg040g.yml 里的 REPO_REF 比对
-#   3. 有变化 -> 更新 pin + 提交 [skip ci] + 触发构建
+#   2. 与 refs/ponwrt.last-built-ref 里的 pin 比对（2026-12-19 外置，见下）
+#   3. 有变化 -> 更新 pin 文件 + 提交 [skip ci] + 触发构建
 #   4. 未变化 -> 什么都不做 (省 CI 配额)
+#
+# 2026-12-19 修复（此前 20/20 全失败）：
+#   旧实现把新 pin 写回 .github/workflows/build-ponwrt-xg040g.yml，而 GitHub
+#   禁止 GITHUB_TOKEN 自举 workflow 文件写权限（无 workflows scope），push 被拒，
+#   看门狗每 6h 必失败、pin 从 2026-11-08 起冻结。现改为只写普通文本文件
+#   refs/ponwrt.last-built-ref（contents: write 足够），build 线从该文件读 pin。
+#   与 auto-track-zwrt-upstream.yml 写 refs/zwrt-next.last-built-ref 是同一模式。
 #
 # 手动运行 (Actions 页面 Run workflow):
 #   force=no  -> 仅在上游有更新时构建 (等同定时)
@@ -34,17 +41,8 @@ on:
           - "yes"
 
 permissions:
-  contents: write
-  actions: write
-  # ⚠️ 2026-12-08 纠错: GITHUB_TOKEN 的 permissions 块不存在 workflows scope
-  # (actionlint: unknown permission scope "workflows")——GitHub 禁止 token 自举
-  # workflow 文件写权限。12-07 曾加 workflows: write 想修 "Bump pin and commit"
-  # push 被拒, 结果整个 workflow 文件被判无效 (每次 push 都记一个 jobs=[] 的
-  # failure run, schedule 也停了), 必须撤掉。
-  # 看门狗真正修复方案 = 不再 push workflow 文件, 改用 repository variable
-  # 存 REPO_REF + workflow_dispatch 触发 (详见 build 线待办, 待 NPU 构建结束后实施)。
-  # 当前为过渡态: 文件合法, "Bump pin and commit" 仍会因 token 无法 push
-  # .github/workflows/*.yml 而失败 (回到 12-06 前的行为, 有日志可查)。
+  contents: write   # 只写 refs/ponwrt.last-built-ref，不需要 workflows scope
+  actions: write    # gh workflow run 触发构建
 
 concurrency:
   group: ponwrt-autobuild
@@ -62,13 +60,13 @@ jobs:
         id: resolve
         run: |
           UP="$(git ls-remote https://github.com/pbs05/ponwrt HEAD | awk '{print $1}')"
-          CUR="$(grep -E '^[[:space:]]*REPO_REF:' .github/workflows/build-ponwrt-xg040g.yml | head -1 | awk '{print $2}')"
+          CUR="$(tr -d '[:space:]' < refs/ponwrt.last-built-ref 2>/dev/null || true)"
           if [ -z "$UP" ]; then
             echo "::error::无法读取 pbs05/ponwrt HEAD (git ls-remote 失败或仓库不存在)"
             exit 1
           fi
           if [ -z "$CUR" ]; then
-            echo "::error::无法从 build-ponwrt-xg040g.yml 解析 REPO_REF"
+            echo "::error::无法从 refs/ponwrt.last-built-ref 读取 pin"
             exit 1
           fi
           echo "upstream=$UP" >> "$GITHUB_OUTPUT"
@@ -94,10 +92,12 @@ jobs:
         if: steps.decide.outputs.changed == 'true'
         run: |
           UP="${{ steps.resolve.outputs.upstream }}"
-          sed -i -E "s|^([[:space:]]*REPO_REF:).*|\1 $UP|" .github/workflows/build-ponwrt-xg040g.yml
+          # 只写普通文本文件，不碰 .github/workflows/*.yml
+          # （GitHub 禁止 GITHUB_TOKEN 自举 workflow 文件写权限，旧实现 20/20 失败）
+          printf '%s\n' "$UP" > refs/ponwrt.last-built-ref
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/workflows/build-ponwrt-xg040g.yml
+          git add refs/ponwrt.last-built-ref
           if git diff --cached --quiet; then
             echo "pin 未变 (force 场景), 无需提交"
             exit 0

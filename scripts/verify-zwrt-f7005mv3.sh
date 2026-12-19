@@ -1,6 +1,6 @@
 #!/bin/bash
 # =====================================================================
-# ZWRT ZXHN F7005MV3 线的产物校验入口
+# ZWRT ZXHN F7005MV3（机型） 线的产物校验入口
 #
 # 为什么要单独一个入口:
 #   实现本来在 scripts/verify-firmware.sh, 而它被同时写进了多条 workflow 的
@@ -9,7 +9,7 @@
 #   3 小时以上白跑。现在共用实现不进任何 paths, 各线引自己的入口文件。
 #
 # 本脚本在共用校验之前先做 ZWRT 专属的**源码层 + 分区红线 + 代理数据面**断言:
-#   F7005MV3 的 kernel 起点是 0x700000（G7615V2 是 0x1700000），差一位就是
+#   F7005MV3（机型） 的 kernel 起点是 0x700000（G7615V2 是 0x1700000），差一位就是
 #   把固件写到 parameter tags 的光校准区上，BOSA 校准和 MAC/SN 一起报废。
 #   这类损失不可逆，所以必须在构建阶段拦死，不能等刷完发现。
 #
@@ -71,7 +71,7 @@ fi
 # ---------------------------------------------------------------
 # 2. 源码层: profile 定义与 KERNEL_SIZE
 #
-# 坑: F7005MV3 **没有**独立的 image/boards/community/zte_f7005mv3.mk，
+# 坑: F7005MV3（机型） **没有**独立的 image/boards/community/zte_f7005mv3.mk，
 # 它定义在 image/pon-onus.mk 里，继承 Device/zte-xgpon-onu-nand-ubi
 # （基础 KERNEL_SIZE := 8192k），再在设备块内覆盖成 16384k。
 # 所以只能按 device 块范围取值，不能全文件 grep。若上游改成独立 mk，
@@ -106,9 +106,9 @@ fi
 # 2b. 源码层: Mesh 包存在 + 必检清单口径一致
 #
 # 三条 ZWRT 线统一选入 zte-meshd / luci-app-zte-mesh（上游 2563fa1e）。
-# F7005MV3 的 profile 定义在 image/pon-onus.mk 里、继承
+# F7005MV3（机型） 的 profile 定义在 image/pon-onus.mk 里、继承
 # Device/zte-xgpon-onu-nand-ubi，DEVICE_PACKAGES **不含**这两个包，
-# 所以只能由 zwrt-f7005mv3-extra.config 显式带入。
+# 所以只能由 configs/zwrt-f7005mv3/zwrt-f7005mv3-extra.config 显式带入。
 # 本机 wifi=0：zte-meshd 的依赖是纯用户态（wifi-scripts / iwinfo /
 # libubox / libubus / libblobmsg-json / ucode + ucode-mod-*），
 # 不含 kmod、不拉 wpad、不拉 backports（wifi-scripts 只依赖 netifd 与
@@ -143,7 +143,7 @@ fi
 # ---------------------------------------------------------------
 # 2c. 源码层: 无 FTTR（本机没有 companion 下联光口）
 #
-# F7005MV3 的 DTS 里既没有 zx279201 companion 节点，也没有 UX3326 BoB，
+# F7005MV3（机型） 的 DTS 里既没有 zx279201 companion 节点，也没有 UX3326 BoB，
 # 更没有任何 companion-fttr/fttr-i2c/miniolt 标记（三机型 grep 对照见
 # 交付报告）。zte-fttrd 的 DEPENDS 是 @TARGET_zte + kmod-zte-zx279201，
 # 只检查"ZX279133 系"，不检查板级节点 —— 若被选中会拉起一个无硬件后端
@@ -154,10 +154,10 @@ F7_DTS="$SRC/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7005mv
 if [ -f "$F7_DTS" ]; then
   for node in zte,companion-fttr zte,fttr-i2c ux3326-reset-gpios zte,miniolt-enable zte,companion-port; do
     if grep -qF "$node" "$F7_DTS"; then
-      fail "F7005MV3 的 DTS 里出现 '$node' —— 本机没有 ZX279201 companion/UX3326, 板级描述被改错了"
+      fail "F7005MV3（机型） 的 DTS 里出现 '$node' —— 本机没有 ZX279201 companion/UX3326, 板级描述被改错了"
     fi
   done
-  echo "  ✓ F7005MV3 DTS 无 companion/FTTR 节点"
+  echo "  ✓ F7005MV3（机型） DTS 无 companion/FTTR 节点"
 else
   echo "WARN: 未找到 $F7_DTS, 跳过无 FTTR 节点断言"
 fi
@@ -185,7 +185,7 @@ fi
 # ---------------------------------------------------------------
 # 3. 配置层: 无 Wi-Fi（本机 wifi=0）+ initramfs + Prism NPU 数据面
 #
-# F7005MV3 是纯 PON 网关：/proc/capability 里 wifi=0，DTS 里没有
+# F7005MV3（机型） 是纯 PON 网关：/proc/capability 里 wifi=0，DTS 里没有
 # wlan/wlan-1 分区，板子上没有 MT7916。所以这里断的是**反向**条件——
 # 任何 Wi-Fi 组件被打开都算错：
 #   - mtwifi 驱动装上去没有任何作用，只占内存
@@ -277,7 +277,7 @@ if [ -n "$TARGET_DIR" ]; then
 fi
 
 if [ "$FAIL" -ne 0 ]; then
-  echo "FATAL: ZWRT F7005MV3 专属断言未通过, 终止（不进入共用产物校验）"
+  echo "FATAL: ZWRT F7005MV3（机型） 专属断言未通过, 终止（不进入共用产物校验）"
   exit 1
 fi
 

@@ -182,7 +182,7 @@ jobs:
         set -euo pipefail
         cd /workdir/openwrt
         WITH_SRAM_FIX=1 GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
-          bash "$GITHUB_WORKSPACE/ponwrt-diy-part1.sh"
+          bash "$GITHUB_WORKSPACE/configs/ponwrt/ponwrt-diy-part1.sh"
         ls -1 target/linux/airoha/patches-6.18/947-*
 
     - name: Install feeds (040 线 feeds + zte_mesh src-link)
@@ -259,8 +259,8 @@ jobs:
           set -e
           # 先用 040 线的原脚本组装完整配置 —— 内核选项与 16.1 现役固件一致，
           # 这样现编的 kmod-veth vermagic / symbol CRC 才对得上。
-          GITHUB_WORKSPACE="$GITHUB_WORKSPACE" CONFIG_FILE=ponwrt-extra.config \
-            bash "$GITHUB_WORKSPACE/ponwrt-diy-part2.sh"
+          GITHUB_WORKSPACE="$GITHUB_WORKSPACE" CONFIG_FILE=configs/ponwrt/ponwrt-extra.config \
+            bash "$GITHUB_WORKSPACE/configs/ponwrt/ponwrt-diy-part2.sh"
 
           # 上面脚本已经跑过 make defconfig；追加包目标后再 defconfig 一次。
           cat >> .config <<'EOF'

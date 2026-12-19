@@ -61,7 +61,7 @@ ip-full
 ca-bundle
 uclient-fetch
 
-# DDNS（DNSPod, 从 LsWrt 迁移; LsWrt service_name=dnspod.cn v1 API）
+# DDNS（DNSPod, 从 <hostname> 迁移; <hostname> service_name=dnspod.cn v1 API）
 # ddns-scripts-dnspod = ddns-scripts 主包子包(连字符无后缀), 装 dnspod.cn.json+update_dnspod_cn.sh。
 # ⚠ 不是 net/ddns-scripts_dnspod/ 独立目录(那个 PKG_NAME=ddns-scripts-dnspod-COM 针对 dnspod.com)。
 # 迁移脚本 §E 依赖。i18n 包不进校验清单(LUCI_LANG_zh_Hans 已开自动派生)。

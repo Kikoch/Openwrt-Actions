@@ -28,7 +28,7 @@
 #   SRC_DIR=openwrt \
 #   EXPECT_PROFILE=nokia_xg-040g-md-ubi \
 #   EXPECT_BOARD=nokia,xg-040g-md-ubi \
-#   REQUIRED_PKGS=ponwrt-required-packages.txt \
+#   REQUIRED_PKGS=configs/ponwrt/ponwrt-required-packages.txt \
 #   FORBID_PKGS="luci-app-upnp miniupnpd-nftables" \
 #   SOURCE_URL=https://github.com/pbs05/ponwrt \
 #   SOURCE_REF=<sha> \
