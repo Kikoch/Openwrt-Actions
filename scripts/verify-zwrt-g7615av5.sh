@@ -29,6 +29,9 @@ SRC="${SRC_DIR:-openwrt}"
 #
 # G7615AV5 独占能力：f9fbf5f1 起 mesh 从 zte-meshd/luci-app-zte-mesh
 # 迁移为 zmesh-agent；FTTR 两包不变。同 Target 的其它 board 均不含这些包。
+# 2026-12-21: AV5 按控制器定位, 控制器包(zmeshd/luci-app-zmesh)由本项目
+# extra.config 显式编入, 不在上游 board.mk 里, 所以这里 board.mk 只断言
+# FTTR 两包 + 上游自带的 zmesh-agent(DEFAULT_PACKAGES 会带入, 见 §4 说明)。
 # ---------------------------------------------------------------
 MK="$SRC/target/linux/zte/image/boards/community/zte_g7615av5.mk"
 if [ -f "$MK" ]; then
@@ -51,7 +54,8 @@ fi
 # 2. 源码层: 三个包目录存在（若上游改名要让断言给出清晰报错）
 # ---------------------------------------------------------------
 for dir in package/zte/zte-fttrd package/zte/luci-app-zte-fttr \
-           package/fxfall/zmesh-agent/zmesh-agent; do
+           package/fxfall/zmesh-agent/zmesh-agent \
+           package/fxfall/zmesh/zmesh package/fxfall/zmesh/luci-app-zmesh; do
   if [ -d "$SRC/$dir" ]; then
     echo "  ✓ 包目录 $dir 存在"
   else
@@ -91,13 +95,20 @@ fi
 # 4. 配置层: mesh + FTTR 包必须已选中（.config 存在时执行）
 # ---------------------------------------------------------------
 if [ -f "$SRC/.config" ]; then
-  for pkg in zmesh-agent zte-fttrd luci-app-zte-fttr; do
+  # 2026-12-21: AV5 = Mesh 控制器。必须编入 zmeshd(role=controller)+zmesh-ctl+
+  # luci-app-zmesh 前端; 受控端 zmesh-agent 必须不选中 (避免双守护并存)。
+  for pkg in zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh zte-fttrd luci-app-zte-fttr; do
     if grep -qx "CONFIG_PACKAGE_${pkg}=y" "$SRC/.config"; then
       echo "  ✓ CONFIG_PACKAGE_${pkg}=y"
     else
-      fail "CONFIG_PACKAGE_${pkg} 未选中 —— extra.config 或 board.mk DEVICE_PACKAGES 未生效, defconfig 可能把它收敛掉了"
+      fail "CONFIG_PACKAGE_${pkg} 未选中 —— 控制器前端/守护缺失, AV5 控制器定位不成立"
     fi
   done
+  if grep -qx 'CONFIG_PACKAGE_zmesh-agent=y' "$SRC/.config"; then
+    fail "CONFIG_PACKAGE_zmesh-agent=y —— 受控端 agent 未去掉, 会与 zmeshd 控制器双守护并存 (上游 board.mk DEFAULT_PACKAGES 带入, 需在 config 显式压掉)"
+  else
+    echo "  ✓ CONFIG_PACKAGE_zmesh-agent 未选中"
+  fi
 
   # FTTR 的依赖链: DEPENDS 带 kmod-i2c-gpio, 但 kmod-zte-zx279201 已经在
   # board.mk DEVICE_PACKAGES 且 config 里应该被选中 —— 同上核验以防
@@ -109,8 +120,8 @@ if [ -f "$SRC/.config" ]; then
 
   fi
 
-  # zmesh-agent 是 zero-dependency POSIX C11 守护进程, 无 iwinfo/kmod 依赖,
-  # 原 zte-meshd 的 iwinfo DEPENDS 断言随 f9fbf5f1 迁移一并退役。
+  # zmeshd 的 DEPENDS 是 +ip-bridge +zmeshd-ir, 无 iwinfo 硬依赖;
+  # rpcd-mod-ucode(luci-app-zmesh 前端后端)已由 board 默认带入, 上面已确认选中。
 
   # initramfs: AV5 首刷链路与 V2 完全一致
   if ! grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' "$SRC/.config"; then

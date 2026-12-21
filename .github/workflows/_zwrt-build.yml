@@ -63,7 +63,7 @@ jobs:
         \ prplmesh-helper zte-fttrd luci-app-zte-fttr kmod-i2c-gpio\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=5\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh_fttr\" >> \"$GITHUB_ENV\"\n    echo\
         \ \"DESIGN_ASSERT=no\" >> \"$GITHUB_ENV\"\n    ;;\n  g7615av5)\n    echo \"EXPECT_PROFILE=zte_g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"\
         DEVICE_SYMBOL=CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-g7615av5.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=scripts/board-patch-g7615av5.sh\"\
-        \ >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=zmesh-agent\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=1\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh\" >> \"$GITHUB_ENV\"\n \
+        \ >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=zmeshd zmesh-ctl luci-app-zmesh\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=3\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh\" >> \"$GITHUB_ENV\"\n \
         \   echo \"DESIGN_ASSERT=yes\" >> \"$GITHUB_ENV\"\n    ;;\n  f7005mv3)\n    echo \"EXPECT_PROFILE=zte_f7005mv3\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,f7005mv3\" >> \"$GITHUB_ENV\"\n \
         \   echo \"DEVICE_SYMBOL=CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3\" >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-f7005mv3.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=\"\
         \ >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=prplmesh prplmesh-helper\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=2\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh\" >> \"$GITHUB_ENV\"\n \
