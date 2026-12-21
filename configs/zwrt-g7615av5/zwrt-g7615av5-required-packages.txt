@@ -93,7 +93,7 @@ wireless-regdb
 # FTTR 是 AV5 独有能力：V2 / F7005 无 ZX279201 companion mini-OLT DTS 节点
 # （DTS 中缺少 zte,companion-fttr / zte,miniolt-enable），即使编译了
 # zte-fttrd 也无法绑定 UX3326 光模块物理层。
-zte-meshd
-luci-app-zte-mesh
+# f9fbf5f1: zte-meshd -> zmesh-agent (AV5 board mk 只带 agent, 无独立 luci 包)
+zmesh-agent
 zte-fttrd
 luci-app-zte-fttr

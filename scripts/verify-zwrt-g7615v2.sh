@@ -114,25 +114,22 @@ fi
 # ---------------------------------------------------------------
 # 2b. 源码层: Mesh 包存在性
 #
-# V2 的 board profile 不包含 zte-meshd / luci-app-zte-mesh（这两个包
-# 只出现在 zte_g7615av5.mk 的 DEVICE_PACKAGES 里）。V2 由 extra.config
-# 的 CONFIG_PACKAGE_zte-meshd=y 显式带入。这里做目录级断言，防止上游
-# pin 退回到不包含 package/zte/zte-meshd 的旧 ref（那种情况下 defconfig
-# 会把符号静默丢弃，只能等编完 3 小时在产物层才发现）。
+# f9fbf5f1（2026-12-20）把 zte-meshd / luci-app-zte-mesh 迁移为
+# prplmesh + prplmesh-helper（package/fxfall/zmesh-prplmesh/）。
+# V2 由 extra.config 显式带入。目录级断言防止 pin 回退到不含新包的
+# 旧 ref（defconfig 会静默丢弃符号，只能等编完在产物层才发现）。
 # ---------------------------------------------------------------
-MESHD_MK="$SRC/package/zte/zte-meshd/Makefile"
-LUCI_MESH_MK="$SRC/package/zte/luci-app-zte-mesh/Makefile"
-if [ -f "$MESHD_MK" ]; then
-  grep -qE 'PKG_VERSION:=3\.0\.0' "$MESHD_MK" \
-    || echo "WARN: zte-meshd 版本不是 3.0.0 (当前: $(grep 'PKG_VERSION' "$MESHD_MK" | head -1)), 请人工复核"
-  echo "  ✓ package/zte/zte-meshd/Makefile 存在"
+PRPLMESH_MK="$SRC/package/fxfall/zmesh-prplmesh/prplmesh/Makefile"
+PRPLHELP_MK="$SRC/package/fxfall/zmesh-prplmesh/prplmesh-helper/Makefile"
+if [ -f "$PRPLMESH_MK" ]; then
+  echo "  ✓ package/fxfall/zmesh-prplmesh/prplmesh/Makefile 存在"
 else
-  fail "找不到 $MESHD_MK —— 上游 pin 可能回退了, zte-meshd 将进不了镜像"
+  fail "找不到 $PRPLMESH_MK —— 上游 pin 可能回退了, prplmesh 将进不了镜像"
 fi
-if [ -f "$LUCI_MESH_MK" ]; then
-  echo "  ✓ package/zte/luci-app-zte-mesh/Makefile 存在"
+if [ -f "$PRPLHELP_MK" ]; then
+  echo "  ✓ package/fxfall/zmesh-prplmesh/prplmesh-helper/Makefile 存在"
 else
-  fail "找不到 $LUCI_MESH_MK —— luci-app-zte-mesh 源码缺失"
+  fail "找不到 $PRPLHELP_MK —— prplmesh-helper 源码缺失"
 fi
 
 # ---------------------------------------------------------------
@@ -273,14 +270,14 @@ if [ -f "$SRC/.config" ]; then
     echo "=== Wi-Fi 路线断言 (mtwifi + in-tree cfg80211, 无 backports) ✓ ==="
   fi
 
-  # Mesh 包显式检查: V2 的 board profile 不自动带这两个包,
+  # Mesh 包显式检查: f9fbf5f1 起 V2 用 prplmesh + prplmesh-helper,
   # .config 里必须为 =y，否则产物校验也会被必检清单拦住。
-  for mesh_pkg in zte-meshd luci-app-zte-mesh; do
+  for mesh_pkg in prplmesh prplmesh-helper; do
     if ! grep -qx "CONFIG_PACKAGE_${mesh_pkg}=y" "$SRC/.config"; then
       fail "CONFIG_PACKAGE_${mesh_pkg} 不是 =y —— V2 必须由 extra.config 显式带入"
     fi
   done
-  echo "=== Mesh 包断言 (zte-meshd + luci-app-zte-mesh 在 .config 中为 =y) ✓ ==="
+  echo "=== Mesh 包断言 (prplmesh + prplmesh-helper 在 .config 中为 =y) ✓ ==="
 
   # FTTR 正向断言: V2 启用 zte-fttrd / luci-app-zte-fttr（用户裁定）
   for fttr_pkg in zte-fttrd luci-app-zte-fttr; do

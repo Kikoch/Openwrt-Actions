@@ -25,14 +25,14 @@ fail() { printf 'FATAL: %s\n' "$*"; printf '::error::%s\n' "$*"; FAIL=1; }
 SRC="${SRC_DIR:-openwrt}"
 
 # ---------------------------------------------------------------
-# 1. 源码层: board.mk DEVICE_PACKAGES 含 mesh + FTTR 四个包
+# 1. 源码层: board.mk DEVICE_PACKAGES 含 mesh + FTTR 包
 #
-# G7615AV5 独占能力：F7005MV3（机型） / G7615V2 / F7615UV3b 同 Target 的
-# board.mk DEVICE_PACKAGES 均不含以下四个包。
+# G7615AV5 独占能力：f9fbf5f1 起 mesh 从 zte-meshd/luci-app-zte-mesh
+# 迁移为 zmesh-agent；FTTR 两包不变。同 Target 的其它 board 均不含这些包。
 # ---------------------------------------------------------------
 MK="$SRC/target/linux/zte/image/boards/community/zte_g7615av5.mk"
 if [ -f "$MK" ]; then
-  for pkg in zte-fttrd luci-app-zte-fttr zte-meshd luci-app-zte-mesh; do
+  for pkg in zte-fttrd luci-app-zte-fttr zmesh-agent; do
     if ! grep -qF "$pkg" "$MK"; then
       fail "zte_g7615av5.mk 的 DEVICE_PACKAGES 里没有 $pkg —— 上游可能重构去掉了这个包, AV5 专属 mesh/FTTR 能力缺失"
     else
@@ -48,10 +48,10 @@ else
 fi
 
 # ---------------------------------------------------------------
-# 2. 源码层: 四个包目录存在（若上游改名要让断言给出清晰报错）
+# 2. 源码层: 三个包目录存在（若上游改名要让断言给出清晰报错）
 # ---------------------------------------------------------------
 for dir in package/zte/zte-fttrd package/zte/luci-app-zte-fttr \
-           package/zte/zte-meshd package/zte/luci-app-zte-mesh; do
+           package/fxfall/zmesh-agent/zmesh-agent; do
   if [ -d "$SRC/$dir" ]; then
     echo "  ✓ 包目录 $dir 存在"
   else
@@ -91,7 +91,7 @@ fi
 # 4. 配置层: mesh + FTTR 包必须已选中（.config 存在时执行）
 # ---------------------------------------------------------------
 if [ -f "$SRC/.config" ]; then
-  for pkg in zte-meshd luci-app-zte-mesh zte-fttrd luci-app-zte-fttr; do
+  for pkg in zmesh-agent zte-fttrd luci-app-zte-fttr; do
     if grep -qx "CONFIG_PACKAGE_${pkg}=y" "$SRC/.config"; then
       echo "  ✓ CONFIG_PACKAGE_${pkg}=y"
     else
@@ -109,14 +109,8 @@ if [ -f "$SRC/.config" ]; then
 
   fi
 
-  # meshd 是纯用户态, 无 kmod 依赖; 但 mesh 需要 802.11 可用,
-  # 而 mt76 已在 V2 脚本里断言 wpad-openssl / kmod-mt7915e, 这里不再重复。
-  # 仅核对 iwinfo 包（meshd 的 DEPENDS 之一）:
-  if grep -qx 'CONFIG_PACKAGE_iwinfo=y' "$SRC/.config"; then
-    echo "  ✓ CONFIG_PACKAGE_iwinfo=y（zte-meshd DEPENDS）"
-  else
-    fail "CONFIG_PACKAGE_iwinfo 未选中 —— zte-meshd 依赖 iwinfo, 编译期可能解算失败"
-  fi
+  # zmesh-agent 是 zero-dependency POSIX C11 守护进程, 无 iwinfo/kmod 依赖,
+  # 原 zte-meshd 的 iwinfo DEPENDS 断言随 f9fbf5f1 迁移一并退役。
 
   # initramfs: AV5 首刷链路与 V2 完全一致
   if ! grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' "$SRC/.config"; then

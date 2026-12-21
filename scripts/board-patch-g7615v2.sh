@@ -86,37 +86,24 @@ grep -q 'label = "eth0";' "$DTS" || { echo "FATAL: nppt eth0 conduit label missi
 echo "[4] DTS: upstream native lan1 fix present (GPIO16 reset + ZX279201 companion + UNI57 conduit)"
 
 # --- 5) SQM SSCH slot 映射：companion lan1 (ZX279201 XMAC3) -> slot 4 ---
-# 2180cdb 把 2.5G lan1 改挂 companion XMAC3，注册为 companion_lan_ndev
-# （730 patch），但内核 360-npu-qos.patch 的 zx279133_qos_slot() 只认
-# pon/eth/lan/phys_ports ⇒ lan1 返回 -EOPNOTSUPP，用户态
-# sqm_ctl_policy.c:1193 的 SET_SCHED 失败 ⇒ sqm-npu enabled=0。
-# 431 patch 明确 companion 用户口走 SSCH port-4（2.2 Gb/s pacing），
-# 故把 companion_lan_ndev 映射到 slot 4（与 lan_ndev 同槽）。
-# 只改 patch 的 "+" 行且行数不变，hunk header 无需重算；上游若自行修复
-# 导致锚点变化会 FATAL，提醒维护者删掉本段。
-QOSPATCH=target/linux/zte/patches-7.3/360-net-zx279133-npu-qos.patch
-test -f "$QOSPATCH" || { echo "FATAL: $QOSPATCH missing"; exit 1; }
-python3 - "$QOSPATCH" <<'PY'
-import sys
-
-p = sys.argv[1]
-s = open(p, encoding='utf-8').read()
-repls = [
-    ("+\tif (dev == eth->lan_ndev)\n",
-     "+\tif (dev == eth->lan_ndev || dev == rcu_access_pointer(eth->companion_lan_ndev))\n"),
-    ("+\tif (slot == 4U && eth->lan_ndev)\n+\t\treturn eth->lan_ndev;\n",
-     "+\tif (slot == 4U && (eth->lan_ndev || rcu_access_pointer(eth->companion_lan_ndev)))\n"
-     "+\t\treturn eth->lan_ndev ? eth->lan_ndev : rcu_access_pointer(eth->companion_lan_ndev);\n"),
-]
-for old, new in repls:
-    n = s.count(old)
-    if n != 1:
-        sys.exit("FATAL: %s: expected 1 anchor, got %d: %r" % (p, n, old[:60]))
-    s = s.replace(old, new, 1)
-open(p, 'w', encoding='utf-8').write(s)
-PY
-grep -q 'rcu_access_pointer(eth->companion_lan_ndev)' "$QOSPATCH" || { echo "FATAL: companion slot mapping not applied"; exit 1; }
-echo "[5] SQM: companion lan1 mapped to SSCH slot 4 in zx279133_qos_slot()"
+# 2180cdb 时代 2.5G lan1 改挂 companion XMAC3（companion_lan_ndev），
+# 360-npu-qos.patch 的 zx279133_qos_slot() 不认它 ⇒ sqm-npu enabled=0，
+# 当时靠本地改写 360 patch 注入 companion slot 映射（旧 §5）。
+#
+# 2026-12-20 删除本地注入：78e5fc4 起上游 732-sqm-pon-shaper-red-ctrl-q0.patch
+# 已原生实现该功能（hunk3: zx279133_qos_slot_index() 认 companion_lan_ndev；
+# hunk4: zx279133_qos_slot_ndev() 按 4U+primary_xmac_index 返回 companion）。
+# 旧 §5 改写 360 patch 生成的 qos.c，恰好抹掉 732 hunk4 依赖的上下文行
+# `if (slot == 4U && eth->lan_ndev)`，导致 `Hunk #4 FAILED at 226` →
+# `ERROR: target/linux failed to build`（50544645394 / 50575569758 真因）。
+# 现在只做断言：确认上游 732 patch 的 companion 支持还在，pin 回退即 FATAL。
+SQPATCH=target/linux/zte/patches-7.3/732-net-zx279133-sqm-pon-shaper-red-ctrl-q0.patch
+test -f "$SQPATCH" || { echo "FATAL: $SQPATCH missing"; exit 1; }
+grep -q 'rcu_access_pointer(eth->companion_lan_ndev)' "$SQPATCH" \
+  || { echo "FATAL: 732 patch 不含 companion_lan_ndev slot 映射 —— pin 回退到 2180cdb 时代, sqm-npu companion 口会失效"; exit 1; }
+grep -q 'slot == 4U + eth->primary_xmac_index' "$SQPATCH" \
+  || { echo "FATAL: 732 patch 不含 4U+primary_xmac_index companion slot 分支 —— hunk 结构变了, 需人工复核"; exit 1; }
+echo "[5] SQM: 上游 732 patch 已原生映射 companion lan1 -> SSCH slot 4（本地 workaround 已退役）"
 
 # --- 6) 面板 LED：上游 78e5fc46 已原生修正 BOM 丝印交换 ---
 # 上游 DTS 头注释明确 "some BOM batches swap the power/wlan silkscreen

@@ -88,18 +88,14 @@ kmod-usb-serial-ch341
 iw
 wireless-regdb
 
-# ZTE 统一 Mesh 控制器 (上游 78e5fc46: 3.0.0 大版本; 原 2563fa1e 2.2.0, 新增 HMAC 签名控制信道)
-# 与本文件其它条目不同, 这两个包**不是** board profile 带进来的:
-# target/linux/zte/image/boards/community/zte_g7615v2.mk 的 DEVICE_PACKAGES
-# 只有 kmod-zte-zx279201 / kmod-mt7915e / kmod-mt7916-firmware / wpad-openssl /
-# zte-wlan-caldata; 带 zte-meshd + luci-app-zte-mesh 的是同目录的
-# zte_g7615av5.mk。所以 V2 的 mesh 只能由 zwrt-g7615v2-extra.config 的
-# CONFIG_PACKAGE_*=y 显式带入 (与 F7005MV3（机型） 的做法一致)。
-# 列进必检清单是**产物层兜底**: 若上游 pin 退回到不含 package/zte/zte-meshd
-# 的旧 ref, defconfig 会把该符号静默丢弃, 编译照过、mesh 页面却是空的 ——
+# 统一 Mesh 控制器 (上游 f9fbf5f1: zte-meshd -> prplmesh + prplmesh-helper)
+# V2 的 board profile target/linux/zte/image/boards/community/zte_g7615v2.mk
+# 已把 $(ZTE_WIFI_MESH_PACKAGES) 列入 DEVICE_PACKAGES, 但仍在 extra.config
+# 显式钉 CONFIG_PACKAGE_*=y。列进必检清单是**产物层兜底**: 若上游 pin 回退
+# 或再改名, defconfig 会把符号静默丢弃, 编译照过、mesh 页面却是空的 ——
 # 这一步能在产物校验时立刻抓住, 不用等刷机才发现。
-zte-meshd
-luci-app-zte-mesh
+prplmesh
+prplmesh-helper
 
 # FTTR 下行 OLT 守护进程 (用户裁定: V2 也启用 FTTR)
 # 与上面两个 mesh 包同理, **不是** board profile 带进来的:

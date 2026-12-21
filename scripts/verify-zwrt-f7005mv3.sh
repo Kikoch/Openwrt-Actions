@@ -105,37 +105,35 @@ fi
 # ---------------------------------------------------------------
 # 2b. 源码层: Mesh 包存在 + 必检清单口径一致
 #
-# 三条 ZWRT 线统一选入 zte-meshd / luci-app-zte-mesh（上游 2563fa1e）。
-# F7005MV3（机型） 的 profile 定义在 image/pon-onus.mk 里、继承
-# Device/zte-xgpon-onu-nand-ubi，DEVICE_PACKAGES **不含**这两个包，
-# 所以只能由 configs/zwrt-f7005mv3/zwrt-f7005mv3-extra.config 显式带入。
-# 本机 wifi=0：zte-meshd 的依赖是纯用户态（wifi-scripts / iwinfo /
-# libubox / libubus / libblobmsg-json / ucode + ucode-mod-*），
-# 不含 kmod、不拉 wpad、不拉 backports（wifi-scripts 只依赖 netifd 与
-# ucode-mod-{nl80211,rtnl,ubus,uci,digest}），不会破坏下面的 Wi-Fi
-# 反向断言。选入它的唯一目的是三线包集合可逐项对账。
+# f9fbf5f1（2026-12-20）把 zte-meshd / luci-app-zte-mesh 迁移为
+# prplmesh + prplmesh-helper（package/fxfall/zmesh-prplmesh/）。
+# F7005MV3（机型） 的 profile 定义在 image/pon-onus.mk 里，f9fbf5f1 起
+# DEVICE_PACKAGES 用 $(ZTE_WIFI_MESH_PACKAGES) 带入新包，仍由 extra.config
+# 显式钉。新包依赖纯用户态（prplmesh: libnl/libjson-c/libopenssl/libubox/
+# libubus/libuci；helper: +prplmesh +tcpdump +jsonfilter +ubus），无 kmod、
+# 不拉 wpad / backports，不破坏下面的 Wi-Fi 反向断言。
 # ---------------------------------------------------------------
-MESHD_MK="$SRC/package/zte/zte-meshd/Makefile"
-LUCI_MESH_MK="$SRC/package/zte/luci-app-zte-mesh/Makefile"
-if [ -f "$MESHD_MK" ]; then
-  echo "  ✓ package/zte/zte-meshd/Makefile 存在"
+PRPLMESH_MK="$SRC/package/fxfall/zmesh-prplmesh/prplmesh/Makefile"
+PRPLHELP_MK="$SRC/package/fxfall/zmesh-prplmesh/prplmesh-helper/Makefile"
+if [ -f "$PRPLMESH_MK" ]; then
+  echo "  ✓ package/fxfall/zmesh-prplmesh/prplmesh/Makefile 存在"
 else
-  fail "找不到 $MESHD_MK —— 上游 pin 可能回退了, zte-meshd 将进不了镜像"
+  fail "找不到 $PRPLMESH_MK —— 上游 pin 可能回退了, prplmesh 将进不了镜像"
 fi
-if [ -f "$LUCI_MESH_MK" ]; then
-  echo "  ✓ package/zte/luci-app-zte-mesh/Makefile 存在"
+if [ -f "$PRPLHELP_MK" ]; then
+  echo "  ✓ package/fxfall/zmesh-prplmesh/prplmesh-helper/Makefile 存在"
 else
-  fail "找不到 $LUCI_MESH_MK —— luci-app-zte-mesh 源码缺失"
+  fail "找不到 $PRPLHELP_MK —— prplmesh-helper 源码缺失"
 fi
 
 # 必检清单与源码/配置的口径一致性：清单里必须有这两个包
 REQ="${REQUIRED_PKGS:-}"
 if [ -n "$REQ" ] && [ -f "$REQ" ]; then
-  for pkg in zte-meshd luci-app-zte-mesh; do
+  for pkg in prplmesh prplmesh-helper; do
     grep -qx "$pkg" "$REQ" \
       || fail "必检清单 $REQ 里没有 $pkg —— 配置选了但清单不校验, mesh 会悄悄丢"
   done
-  echo "  ✓ 必检清单含 zte-meshd / luci-app-zte-mesh"
+  echo "  ✓ 必检清单含 prplmesh / prplmesh-helper"
 else
   echo "WARN: 未传入可读的 REQUIRED_PKGS(\$REQ='${REQ}'), 跳过清单一致性断言"
 fi
@@ -241,7 +239,7 @@ if [ -f "$SRC/.config" ]; then
 
   # Mesh 正向 / FTTR 反向（配置层，与 G7615V2 同口径）。
   # 本机 profile 不带 mesh，全靠 extra.config；FTTR 则是本机完全没有的硬件。
-  for mesh_pkg in zte-meshd luci-app-zte-mesh; do
+  for mesh_pkg in prplmesh prplmesh-helper; do
     grep -qx "CONFIG_PACKAGE_${mesh_pkg}=y" "$SRC/.config" \
       || fail "CONFIG_PACKAGE_${mesh_pkg} 不是 =y —— 本机 profile 不带 mesh, 全靠 extra.config 显式带入"
   done
