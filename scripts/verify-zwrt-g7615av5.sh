@@ -96,19 +96,15 @@ fi
 # ---------------------------------------------------------------
 if [ -f "$SRC/.config" ]; then
   # 2026-12-21: AV5 = Mesh 控制器。必须编入 zmeshd(role=controller)+zmesh-ctl+
-  # luci-app-zmesh 前端; 受控端 zmesh-agent 必须不选中 (避免双守护并存)。
-  for pkg in zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh zte-fttrd luci-app-zte-fttr; do
+  # luci-app-zmesh 前端; 用户补充要求受控端 zmesh-agent 也编入(共存)。
+  for pkg in zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh zmesh-agent zte-fttrd luci-app-zte-fttr; do
     if grep -qx "CONFIG_PACKAGE_${pkg}=y" "$SRC/.config"; then
       echo "  ✓ CONFIG_PACKAGE_${pkg}=y"
     else
       fail "CONFIG_PACKAGE_${pkg} 未选中 —— 控制器前端/守护缺失, AV5 控制器定位不成立"
     fi
   done
-  if grep -qx 'CONFIG_PACKAGE_zmesh-agent=y' "$SRC/.config"; then
-    fail "CONFIG_PACKAGE_zmesh-agent=y —— 受控端 agent 未去掉, 会与 zmeshd 控制器双守护并存 (上游 board.mk DEFAULT_PACKAGES 带入, 需在 config 显式压掉)"
-  else
-    echo "  ✓ CONFIG_PACKAGE_zmesh-agent 未选中"
-  fi
+  # zmesh-agent 已由用户要求补回, 由上面的 for 循环统一断言 CONFIG_PACKAGE_zmesh-agent=y。
 
   # FTTR 的依赖链: DEPENDS 带 kmod-i2c-gpio, 但 kmod-zte-zx279201 已经在
   # board.mk DEVICE_PACKAGES 且 config 里应该被选中 —— 同上核验以防
