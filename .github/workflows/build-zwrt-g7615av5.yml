@@ -1,5 +1,6 @@
 # g7615av5 编译线 wrapper（2026-12-19 抽取公共骨架后）。
 # 触发条件、dispatch 输入、pin 保留在本文件；构建逻辑在 _zwrt-build.yml。
+# 2026-12-24: repo_ref 更新至 b1888ecfe4 (含 luci-app-zte-oc, 与本地基线一致)
 # 注意：改 _zwrt-build.yml 不会自动触发构建（不在任何 push.paths 里），
 # 需手动 dispatch 一次验证。
 name: Build ZWRT G7615AV5
@@ -55,7 +56,7 @@ jobs:
     uses: ./.github/workflows/_zwrt-build.yml
     with:
       device: g7615av5
-      repo_ref: 18b484bb2ec1b400af708a9f6201edaf6560519f
+      repo_ref: b1888ecfe4
       config_file: configs/zwrt-g7615av5/zwrt-g7615av5-extra.config
       required_pkgs: configs/zwrt-g7615av5/zwrt-g7615av5-required-packages.txt
       source_ref: ${{ github.event.inputs.source_ref || '' }}

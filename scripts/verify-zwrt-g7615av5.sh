@@ -97,11 +97,11 @@ fi
 if [ -f "$SRC/.config" ]; then
   # 2026-12-21: AV5 = Mesh 控制器。必须编入 zmeshd(role=controller)+zmesh-ctl+
   # luci-app-zmesh 前端; 用户补充要求受控端 zmesh-agent 也编入(共存)。
-  for pkg in zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh zmesh-agent zte-fttrd luci-app-zte-fttr; do
+  for pkg in zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh zmesh-agent zte-fttrd luci-app-zte-fttr luci-app-zte-oc; do
     if grep -qx "CONFIG_PACKAGE_${pkg}=y" "$SRC/.config"; then
       echo "  ✓ CONFIG_PACKAGE_${pkg}=y"
     else
-      fail "CONFIG_PACKAGE_${pkg} 未选中 —— 控制器前端/守护缺失, AV5 控制器定位不成立"
+      fail "CONFIG_PACKAGE_${pkg} 未选中 —— 控制器前端/守护或 OC 前端缺失, AV5 控制器定位不成立"
     fi
   done
   # zmesh-agent 已由用户要求补回, 由上面的 for 循环统一断言 CONFIG_PACKAGE_zmesh-agent=y。

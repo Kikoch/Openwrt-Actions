@@ -22,6 +22,9 @@ kmod-zte-zx279201
 npu-qos
 sqm-npu-policy
 luci-app-zte-sqm
+# 2026-12-24 上游 693c4db2e0: NPU/CCI/NPPT 频率控制前端 (依赖内核 oc_status sysfs)
+# 默认 enabled=0 不超频; 上游 issue #541 报 750 MHz 触发卡死重启, 勿写 750
+luci-app-zte-oc
 
 # zte-core v3.0 拆包 (next 34ce6d0d 起)
 #   zte-core 退化成 ~8KiB execv shim（/usr/sbin/zte-core --list 可自检分派表），
