@@ -88,14 +88,26 @@ kmod-usb-serial-ch341
 iw
 wireless-regdb
 
-# 统一 Mesh 控制器 (上游 f9fbf5f1: zte-meshd -> prplmesh + prplmesh-helper)
-# V2 的 board profile target/linux/zte/image/boards/community/zte_g7615v2.mk
-# 已把 $(ZTE_WIFI_MESH_PACKAGES) 列入 DEVICE_PACKAGES, 但仍在 extra.config
-# 显式钉 CONFIG_PACKAGE_*=y。列进必检清单是**产物层兜底**: 若上游 pin 回退
-# 或再改名, defconfig 会把符号静默丢弃, 编译照过、mesh 页面却是空的 ——
-# 这一步能在产物校验时立刻抓住, 不用等刷机才发现。
-prplmesh
-prplmesh-helper
+# 统一 Mesh 控制器 (2026-12-24 实机裁定: zmesh 五主包, 弃 prplmesh 两包)
+# 实机已卸 prplmesh + prplmesh-helper (auto_adopt=1/pending 隐患), 改装 AV5
+# 同款 zmesh 六包; i18n 包不进校验清单(LUCI_LANG_zh_Hans 已开自动派生)。
+# extra.config 显式钉 =y 并关闭 prplmesh 两包, 这里做产物层兜底。
+zmeshd
+zmeshd-ir
+zmesh-ctl
+zmesh-agent
+luci-app-zmesh
+
+# OC 频率控制前端 (与 AV5 同步, 上游 b1888ecfe4)
+luci-app-zte-oc
+
+# ZTE 全模式 IPTV 套件 (docs/build-and-packages/packages-matrix.md §二)
+luci-app-zte-iptv
+zte-iptv-omcproxy
+zte-iptv-msd
+
+# 代理数据面兜底 (18b484bb 起 kmod-npu-tun 依赖 kmod-tun, fastpath 在 tun.ko 内)
+kmod-tun
 
 # FTTR 下行 OLT 守护进程 (用户裁定: V2 也启用 FTTR)
 # 与上面两个 mesh 包同理, **不是** board profile 带进来的:
@@ -105,8 +117,8 @@ prplmesh-helper
 # 因此这条链路要靠两件东西配合:
 #   1. zwrt-g7615v2-extra.config 显式 CONFIG_PACKAGE_zte-fttrd=y
 #      + CONFIG_PACKAGE_luci-app-zte-fttr=y
-#   2. workflow 的 "Apply G7615V2 FTTR DTS patches" 步骤调用
-#      scripts/patch-g7615v2-fttr.py 把上游漏写的 5 处 DT 接线补上
+#   2. workflow 的 "Apply board patches (device-specific)" 步骤调用
+#      scripts/board-patch-g7615v2.sh 把上游漏写的 5 处 DT 接线补上
 #      (zte,companion-fttr / zte,companion-miniolt / zte,miniolt-enable /
 #       zte,fttr-i2c + i2c-gpio 节点 / ux3326-reset-gpios + gpio-controller)
 # 只配包不接线 = daemon 起来但拿不到 I2C 适配器与 reset GPIO; 只接线不装包 =

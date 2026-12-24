@@ -114,23 +114,18 @@ fi
 # ---------------------------------------------------------------
 # 2b. 源码层: Mesh 包存在性
 #
-# f9fbf5f1（2026-12-20）把 zte-meshd / luci-app-zte-mesh 迁移为
-# prplmesh + prplmesh-helper（package/fxfall/zmesh-prplmesh/）。
-# V2 由 extra.config 显式带入。目录级断言防止 pin 回退到不含新包的
+# 2026-12-24 实机裁定弃 prplmesh（auto-adopt 隐患），改用 AV5 同款 zmesh
+# 六包，由 extra.config 显式带入。目录级断言防止 pin 回退到不含 zmesh 的
 # 旧 ref（defconfig 会静默丢弃符号，只能等编完在产物层才发现）。
 # ---------------------------------------------------------------
-PRPLMESH_MK="$SRC/package/fxfall/zmesh-prplmesh/prplmesh/Makefile"
-PRPLHELP_MK="$SRC/package/fxfall/zmesh-prplmesh/prplmesh-helper/Makefile"
-if [ -f "$PRPLMESH_MK" ]; then
-  echo "  ✓ package/fxfall/zmesh-prplmesh/prplmesh/Makefile 存在"
-else
-  fail "找不到 $PRPLMESH_MK —— 上游 pin 可能回退了, prplmesh 将进不了镜像"
-fi
-if [ -f "$PRPLHELP_MK" ]; then
-  echo "  ✓ package/fxfall/zmesh-prplmesh/prplmesh-helper/Makefile 存在"
-else
-  fail "找不到 $PRPLHELP_MK —— prplmesh-helper 源码缺失"
-fi
+for dir in package/fxfall/zmesh/zmesh package/fxfall/zmesh/luci-app-zmesh \
+           package/fxfall/zmesh-agent/zmesh-agent; do
+  if [ -d "$SRC/$dir" ]; then
+    echo "  ✓ 包目录 $dir 存在"
+  else
+    fail "包目录 $dir 不存在 —— 上游可能改名或重构了 zmesh 包路径"
+  fi
+done
 
 # ---------------------------------------------------------------
 # 2c. 源码层: FTTR 下行 OLT 的前置条件
@@ -270,14 +265,27 @@ if [ -f "$SRC/.config" ]; then
     echo "=== Wi-Fi 路线断言 (mtwifi + in-tree cfg80211, 无 backports) ✓ ==="
   fi
 
-  # Mesh 包显式检查: f9fbf5f1 起 V2 用 prplmesh + prplmesh-helper,
+  # Mesh 包显式检查: 2026-12-24 起 V2 用 zmesh 五主包, 禁 prplmesh 两包,
   # .config 里必须为 =y，否则产物校验也会被必检清单拦住。
-  for mesh_pkg in prplmesh prplmesh-helper; do
+  for mesh_pkg in zmeshd zmeshd-ir zmesh-ctl zmesh-agent luci-app-zmesh; do
     if ! grep -qx "CONFIG_PACKAGE_${mesh_pkg}=y" "$SRC/.config"; then
       fail "CONFIG_PACKAGE_${mesh_pkg} 不是 =y —— V2 必须由 extra.config 显式带入"
     fi
   done
-  echo "=== Mesh 包断言 (prplmesh + prplmesh-helper 在 .config 中为 =y) ✓ ==="
+  for forbid_mesh in prplmesh prplmesh-helper; do
+    if grep -qx "CONFIG_PACKAGE_${forbid_mesh}=y" "$SRC/.config"; then
+      fail "CONFIG_PACKAGE_${forbid_mesh}=y —— 已退役的 prplmesh 栈被带回（auto-adopt 隐患）"
+    fi
+  done
+  echo "=== Mesh 包断言 (zmesh 五主包 =y, prplmesh 未选中) ✓ ==="
+
+  # OC 与 IPTV 套件正向断言（与 extra.config / required-packages.txt 对齐）
+  for extra_pkg in luci-app-zte-oc luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd; do
+    if ! grep -qx "CONFIG_PACKAGE_${extra_pkg}=y" "$SRC/.config"; then
+      fail "CONFIG_PACKAGE_${extra_pkg} 不是 =y —— 与实机方案脱节, 必须由 extra.config 显式带入"
+    fi
+  done
+  echo "=== OC + IPTV 套件断言 (四包在 .config 中为 =y) ✓ ==="
 
   # FTTR 正向断言: V2 启用 zte-fttrd / luci-app-zte-fttr（用户裁定）
   for fttr_pkg in zte-fttrd luci-app-zte-fttr; do
@@ -319,15 +327,15 @@ TARGET_DIR="$(ls -d "$SRC"/bin/targets/*/* 2>/dev/null | head -1)"
 if [ -n "$TARGET_DIR" ]; then
   INITRAMFS="$(find "$TARGET_DIR" -maxdepth 1 -type f -name '*initramfs*.itb' 2>/dev/null | head -1)"
   if [ -z "$INITRAMFS" ]; then
-    fail "产物里没有 *initramfs*.itb —— 首刷的 loady 内存启动包缺失, 这套产物没法刷机"
+    fail "产物里没有 *initramfs*.itb —— 首刷的 tftpboot 内存启动包缺失, 这套产物没法刷机"
     ls -l "$TARGET_DIR"
   else
     echo "=== initramfs 产物: $(basename "$INITRAMFS") ($(du -h "$INITRAMFS" | cut -f1)) ==="
-    # loady 实测约 0.55 MiB/min（本机 U-Boot 网口只发不收, 只能串口灌）。
-    # 超过 32 MiB 意味着单次要传一小时以上, 大概率中途断, 在这里提醒。
+    # ZWRT U-Boot 支持 tftpboot 0x88000000 + initrd_high=0x8f800000；
+    # 超过 32 MiB 时 TFTP 加载耗时明显变长，提醒预留超时。
     SZ=$(stat -c %s "$INITRAMFS" 2>/dev/null || stat -f %z "$INITRAMFS")
     if [ "${SZ:-0}" -gt 33554432 ]; then
-      echo "::warning::initramfs 体积 $((${SZ}/1048576)) MiB, loady 串口灌入预计超过 60 分钟"
+      echo "::warning::initramfs 体积 $((${SZ}/1048576)) MiB, tftpboot 加载时间较长, 请确认网络与超时设置"
     fi
   fi
 fi

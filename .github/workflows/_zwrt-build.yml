@@ -59,11 +59,10 @@ jobs:
     - name: Resolve device profile
       shell: bash
       run: "set -euo pipefail\ncase \"$DEVICE\" in\n  g7615v2)\n    echo \"EXPECT_PROFILE=zte_g7615v2\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,g7615v2\" >> \"$GITHUB_ENV\"\n    echo \"DEVICE_SYMBOL=CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615v2\"\
-        \ >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-g7615v2.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=scripts/board-patch-g7615v2.sh\" >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=prplmesh\
-        \ prplmesh-helper zte-fttrd luci-app-zte-fttr kmod-i2c-gpio\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=5\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh_fttr\" >> \"$GITHUB_ENV\"\n    echo\
-        \ \"DESIGN_ASSERT=no\" >> \"$GITHUB_ENV\"\n    ;;\n  g7615av5)\n    echo \"EXPECT_PROFILE=zte_g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"\
+        \ >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-g7615v2.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=scripts/board-patch-g7615v2.sh\" >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=zmeshd zmeshd-ir zmesh-ctl zmesh-agent luci-app-zmesh luci-i18n-zmesh-zh-cn luci-app-zte-oc luci-i18n-zte-oc-zh-cn luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-i18n-zte-iptv-zh-cn zte-fttrd luci-app-zte-fttr\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=14\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh_fttr\" >> \"$GITHUB_ENV\"\n    echo\
+        \ \"DESIGN_ASSERT=yes\" >> \"$GITHUB_ENV\"\n    ;;\n  g7615av5)\n    echo \"EXPECT_PROFILE=zte_g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"\
         DEVICE_SYMBOL=CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5\" >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-g7615av5.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=scripts/board-patch-g7615av5.sh\"\
-        \ >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=zmeshd zmesh-ctl luci-app-zmesh zmesh-agent luci-app-zte-oc\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=5\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh\" >> \"$GITHUB_ENV\"\n \
+        \ >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=zmeshd zmeshd-ir zmesh-ctl zmesh-agent luci-app-zmesh luci-i18n-zmesh-zh-cn luci-app-zte-oc luci-i18n-zte-oc-zh-cn\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=8\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh\" >> \"$GITHUB_ENV\"\n \
         \   echo \"DESIGN_ASSERT=yes\" >> \"$GITHUB_ENV\"\n    ;;\n  f7005mv3)\n    echo \"EXPECT_PROFILE=zte_f7005mv3\" >> \"$GITHUB_ENV\"\n    echo \"EXPECT_BOARD=zte,f7005mv3\" >> \"$GITHUB_ENV\"\n \
         \   echo \"DEVICE_SYMBOL=CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3\" >> \"$GITHUB_ENV\"\n    echo \"VERIFY_SCRIPT=scripts/verify-zwrt-f7005mv3.sh\" >> \"$GITHUB_ENV\"\n    echo \"BOARD_PATCH=\"\
         \ >> \"$GITHUB_ENV\"\n    echo \"APK_LIST=prplmesh prplmesh-helper\" >> \"$GITHUB_ENV\"\n    echo \"APK_EXPECT=2\" >> \"$GITHUB_ENV\"\n    echo \"ARTIFACT_SUFFIX=mesh\" >> \"$GITHUB_ENV\"\n \
@@ -175,9 +174,9 @@ jobs:
       if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
       run: "set -eu\nOUT=\"$GITHUB_WORKSPACE/zwrt-mesh-apk\"\nmkdir -p \"$OUT\"\nn=0\nwant=\"$APK_LIST\"\nfor p in $want; do\n  # 包产物不止一个目录：package/zte/* 属 base feed，apk 落在\n  # bin/packages/<arch>/<feed>/；kmod-*\
         \ 属内核树，落在\n  # bin/targets/<target>/<subtarget>/packages/。只认后者会一个都搜不到。\n  f=$(find openwrt/bin -type f -name \"${p}-*.apk\" 2>/dev/null | sort | sed -n '1p')\n  if [ -z \"$f\" ]; then\n    echo\
-        \ \"::warning::openwrt/bin 下找不到 ${p}-*.apk\"\n    continue\n  fi\n  cp -v \"$f\" \"$OUT/\"\n  case \" $want \" in *\" $p \"*) n=$((n + 1)) ;; esac\ndone\necho \"collected $n/${APK_EXPECT} userspace\
+        \ \"::warning::openwrt/bin 下找不到 ${p}-*.apk\"\n    missing=\"${missing:-} $p\"\n    continue\n  fi\n  cp -v \"$f\" \"$OUT/\"\n  n=$((n + 1))\ndone\necho \"collected $n/${APK_EXPECT} userspace\
         \ apk(s)\"\nls -l \"$OUT\"\nif [ \"$n\" -lt \"$APK_EXPECT\" ]; then\n  # 镜像里到底有没有这些包，由 Verify firmware 的 manifest 校验负责。\n  # 这里只影响\"能不能单独分发 apk\"，不该把整条固件构建判死。\n  echo \"::warning::只收到 $n/${APK_EXPECT}\
-        \ 个用户态 apk，artifact 不完整\"\nfi\n"
+        \ 个用户态 apk，artifact 不完整；缺失:${missing:-}\"\nfi\n"
     - name: Upload ZTE mesh/fttr apks
       uses: actions/upload-artifact@v5
       if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && steps.collect_apk.outcome == 'success' && !cancelled()
@@ -221,7 +220,7 @@ jobs:
 
           **首刷必读**
 
-          - `*initramfs*.itb` 先用串口 `loady` 灌入内存跑起来（U-Boot 网口只发不收，TFTP 不可用）
+          - `*initramfs*.itb` 先用 `tftpboot 0x88000000` 灌入内存跑起来（`initrd_high=0x8f800000` 防止覆盖 ramdisk）
 
           - 确认硬件正常后再 `sysupgrade` 写闪存
 

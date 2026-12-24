@@ -2,6 +2,8 @@
 # 触发条件、dispatch 输入、pin 保留在本文件；构建逻辑在 _zwrt-build.yml。
 # 2026-12-19 追新：默认 pin 78e5fc4 -> 18b484bb（与 AV5 同步），并处理上游
 # kmod-npu-tun 从 PROVIDES 改为依赖 kmod-tun 的 metapackage 语义变化。
+# 2026-12-24 同步实机方案：pin -> b1888ecfe4（含 OC），弃 prplmesh 改 zmesh，
+# 去 design 主题，并纳入 ZTE IPTV 套件。
 # 注意：改 _zwrt-build.yml 不会自动触发构建（不在任何 push.paths 里），
 # 需手动 dispatch 一次验证。
 name: Build ZWRT G7615V2
@@ -57,7 +59,7 @@ jobs:
     uses: ./.github/workflows/_zwrt-build.yml
     with:
       device: g7615v2
-      repo_ref: 18b484bb2ec1b400af708a9f6201edaf6560519f
+      repo_ref: b1888ecfe4
       config_file: configs/zwrt-g7615v2/zwrt-g7615v2-extra.config
       required_pkgs: configs/zwrt-g7615v2/zwrt-g7615v2-required-packages.txt
       source_ref: ${{ github.event.inputs.source_ref || '' }}
