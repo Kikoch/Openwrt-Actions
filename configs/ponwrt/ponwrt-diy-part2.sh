@@ -1,10 +1,10 @@
 #!/bin/bash
-# DIY 后置脚本: 完全按 PonWrt 官方 CI 的方式组装配置
-#   1) kconfig.pl 合并 configs/an7581.config + configs/release.config (官方方法)
-#   2) 追加只编 Nokia XG-040G-MD (UBI) 的设备选择 (纯追加, 不做 sed 手术)
-#   3) 追加自定义附加包 (ponwrt-extra.config)
-#   4) make defconfig 展开
-#   5) 一组 defconfig 之后的硬校验 (关键驱动 / 指定包含 / 已砍包不许复活 /
+# DIY 后置脚本 (2026-12-25 ImmortalWrt fork 分支版)
+#   1) 写入只编 Nokia XG-040G-MD (UBI) 的设备选择, 显式关 MULTI_PROFILE
+#      (新基线不再有 pbs05/ponwrt 的 configs/an7581.config + release.config)
+#   2) 追加自定义附加包 (ponwrt-extra.config)
+#   3) make defconfig 展开
+#   4) 一组 defconfig 之后的硬校验 (关键驱动 / 指定包含 / 已砍包不许复活 /
 #      DEBUG_INFO / ccache) —— 全部在 40 秒内出结果, 不用白编 3.5 小时
 
 set -e
@@ -23,38 +23,22 @@ esc() { local s="${1//%/%25}"; printf '%s' "${s//$'\n'/%0A}"; }
 NL=$'\n'
 err() { echo "::error::$(esc "$1")"; printf '%s\n' "$1"; }
 
-# 1. 官方合并方式 (与 .github/workflows/release.yml 一致)
-./scripts/kconfig.pl + \
-  configs/an7581.config \
-  configs/release.config > .config
-
-# 2. 设备选择 + 必须关掉 MULTI_PROFILE
+# 1. 设备选择 + 必须关掉 MULTI_PROFILE
 #
-#    官方 configs/an7581.config 第 58 行带 CONFIG_TARGET_MULTI_PROFILE=y,
-#    会把该 target 下全部 ~13 个设备都编一遍。三个后果:
-#      a) 编译从 ~1h 涨到 ~2h50m;
-#      b) 产物里混进一堆无关设备的镜像;
-#      c) .config 里出现多个 CONFIG_TARGET_DEVICE_*=y, 编译步骤把
-#         DEVICE_NAME 写进 $GITHUB_ENV 时变成多行, runner 直接报
-#         "Invalid format '<第二行>'" 并把整个编译步骤打失败 (run #15 就是这么挂的,
-#         校验步骤根本没跑到)。
-#
-#    怎么关: scripts/target-metadata.pl:242 里 TARGET_MULTI_PROFILE 与
-#    legacy 的 TARGET_<conf>_<profile> 同在一个 choice 中(互斥),
-#    显式选中 legacy 符号即可把它顶掉。两个符号形态都要写:
-#      - CONFIG_TARGET_airoha_an7581_DEVICE_<profile>        legacy, 在 choice 里
-#      - CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_<profile> 新版 menuconfig 符号
-#        (由 scripts/target-metadata.pl:314 生成, 只在 MULTI_PROFILE 下用于多选)
-cat >> .config << 'EOF'
+#    MULTI_PROFILE 会把该 target 下全部设备都编一遍: 产物混杂 + 编译步骤把
+#    DEVICE_NAME 写进 $GITHUB_ENV 时变成多行, runner 直接报 Invalid format。
+#    这里只选 nokia_xg-040g-md-ubi 一个 profile。
+cat > .config << 'EOF'
 # CONFIG_TARGET_MULTI_PROFILE is not set
+CONFIG_TARGET_airoha=y
+CONFIG_TARGET_airoha_an7581=y
 CONFIG_TARGET_airoha_an7581_DEVICE_nokia_xg-040g-md-ubi=y
-CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_nokia_xg-040g-md-ubi=y
 EOF
 
-# 3. 追加自定义附加包 (OpenClash/DDNS/中文/WireGuard 等)
+# 2. 追加自定义附加包 (PON 全栈 / OpenClash / DDNS / WireGuard / 主题 / U盘工具链)
 [ -e "$GITHUB_WORKSPACE/$CONFIG_FILE" ] && cat "$GITHUB_WORKSPACE/$CONFIG_FILE" >> .config
 
-# 4. 展开为完整配置
+# 3. 展开为完整配置
 make defconfig
 
 # 诊断 (2026-10-06): 无论后面哪条断言炸, 先把相关符号的**真实值**发成注解。

@@ -137,7 +137,7 @@ jobs:
           已通过产物层校验(\`scripts/verify-firmware.sh\`):
           profile 与板名匹配、镜像文件名含目标 profile、
           supported_devices 含 \`nokia,xg-040g-md-ubi\`、
-          关键包齐全(PON 全栈 / EN8811H 2.5G PHY / NPU 固件 / zram)。
+          关键包齐全(PON 全栈 / EN8811H 2.5G PHY / NPU 固件 / 用户指定应用)。
 
           ## 刷机
 
@@ -148,8 +148,8 @@ jobs:
           ## 来源
 
           - 构建 run: https://github.com/${{ github.repository }}/actions/runs/$RUN_ID
-          - 源码: [pbs05/ponwrt](https://github.com/pbs05/ponwrt), commit 见产物内 \`build-info.txt\`
-          - feeds: 固定到与源码同期的提交
+          - 源码: [Kikoch/immortalwrt@pon-xg040g-inline-20261225](https://github.com/Kikoch/immortalwrt/tree/pon-xg040g-inline-20261225), commit 见产物内 \`build-info.txt\`
+          - feeds: 跟随源码自带 feeds.conf.default, 明细见 \`build-info.txt\`
           EOF
           sed -i 's/^          //' /tmp/notes.md
 

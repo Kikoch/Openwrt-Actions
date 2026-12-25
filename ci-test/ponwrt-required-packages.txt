@@ -1,0 +1,65 @@
+# PonWrt XG-040G-MD 构建的关键包清单 (产物层校验用)
+# 这些包必须出现在固件的 *.manifest 里, 否则 verify-firmware.sh 判定失败,
+# 不上传 artifact、不发布 Release。
+#
+# 只列"缺了就废"的包: PON 光口、2.5G PHY、NPU 固件、U 盘 ext4 工具链。
+# 不要往这里塞可选包 —— 那会让校验变成噪音。
+
+# PON 全栈 (光口失效 = 这台机器失去意义)
+kmod-airoha-en7572
+kmod-airoha-xpon
+kmod-airoha-pon-frontend
+airoha-ponctl
+airoha-pond
+luci-app-pon
+
+# 2.5G LAN PHY
+kmod-phy-airoha-en8811h
+airoha-en8811h-firmware
+
+# NPU 固件
+airoha-en7581-npu-firmware
+
+# U 盘 ext4 工具链 (2026-11-10 按 16.1 实机基线新增):
+#   /etc/openclash bind 到 U 盘, fstab check_fs='1' 挂载前跑 e2fsck。
+#   这三个包原先是 overlay 后装的, sysupgrade 保文件不保包 —— 不进固件
+#   就等于刷完丢工具链, U 盘挂不上、OC 降级回 overlay 兜底副本。
+#   zram-swap / kmod-zram 两行已于 11-10 删除 (1.9G 内存备机已剔除 zram),
+#   同时移到 workflow FORBID_PKGS 做产物层反向校验。
+e2fsprogs
+blkid
+fdisk
+
+# 用户指定必须包含的 LuCI 应用。
+# openclash: run #16 时包既没进 feed 也没进产物, 刷完才发现没有代理可用。
+#            现在 diy-part2 有编译前校验, 这里再做一道产物层校验, 双重保险。
+luci-app-openclash
+
+# IPTV (2026-10-08 需求): 恢复 luci-app-iptv + 中文包。
+#   包来自 pon_userspace feed 的 luci-app-iptv/ (pin cce9d756, 已按 ref 核对);
+#   前端一开, luci.mk 会由 po/zh_Hans/iptv.po 生成 luci-i18n-iptv-zh-cn。
+#   两条都列 —— 同 openclash 的教训: .config 里写 =y 不代表产物里就有。
+#   正常生效时页面在 LuCI「网络 → IPTV」; 出厂 enabled='0', 要手动勾"启用"。
+luci-app-iptv
+luci-i18n-iptv-zh-cn
+
+# 2026-10-08 需求项 (OpenClash / WireGuard / DDNS(dnspod) / bootstrap 主题；zram 于 11-10 剔除)
+# 在 manifest 层再确认一次 —— diy-part2 只保证 .config 里 =y,
+# 产物里到底有没有得看这里。
+#
+# 注意只列**真实存在且具名**的包:
+#   - luci-i18n-ddns-zh-cn 存在 (po/zh_Hans/ddns.po) -> 列
+#   - luci-app-openclash 的中文在包体内 (po/zh-cn 经 po2lmo 打进包),
+#     上游没有 luci-i18n-openclash-zh-cn 这个包 -> 不列
+#   - luci-proto-wireguard 无 po/ 目录, 没有 luci-i18n-wireguard-zh-cn -> 不列
+#   - zram 无 LuCI 页面, 没有翻译包 -> 只列本体
+luci-app-ddns
+luci-i18n-ddns-zh-cn
+ddns-scripts-dnspod
+luci-proto-wireguard
+wireguard-tools
+luci-theme-bootstrap
+
+# 2026-12-08 新增: NPU 观测插件 (Enceka/luci-app-airoha-npu, 见 extra.config 注释)
+#   airoha-npu 无独立 i18n 包 (po 在包体内走 luci-i18n-zh-cn 公共机制) -> 只列本体
+luci-app-airoha-npu

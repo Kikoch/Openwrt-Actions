@@ -12,7 +12,7 @@
 
 | # | Workflow | 设备 / SoC | 源码 | 状态 |
 |---|----------|-----------|------|------|
-| 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [pbs05/ponwrt](https://github.com/pbs05/ponwrt)，`REPO_REF` 由看门狗跟随 master HEAD 自动抬升（当前 `d9dd3a49f7`） | 主力，保留 XG-PON 光口 |
+| 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [Kikoch/immortalwrt@pon-xg040g-inline-20261225](https://github.com/Kikoch/immortalwrt/tree/pon-xg040g-inline-20261225)，pin 由看门狗跟随分支 HEAD 自动抬升（当前 `d3575054`） | 主力，保留 XG-PON 光口 |
 | 2 | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 / MT7981B | ImmortalWrt 稳定分支（自动探测 + 增量编译） | 日常使用，含 QModem 套件 |
 | 3 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT) `next`；wrapper 默认 pin `18b484bb`（与 AV5 同步，2026-12-19 追新），日常由 auto-track 每日派发 `source_ref` 覆盖 | 含 zram / NPU-SQM；Wi-Fi 走原生 mt76；FTTR 下行接线由上游 DTS（78e5fc46 起）原生提供，本地 patch 已删；2026-12-19 起构建回到 **main**（旧 `verify-192-upstream` 分支已冻结）|
 | 4 | `build-zwrt-f7005mv3.yml` | ZTE ZXHN F7005MV3（机型） / ZX279133（10G-EPON/XG-PON ONU） | 同上 `next` | 与线 3 **软件包集合除 Wi-Fi 外完全一致**；本机 `wifi=0` 无射频、无 wlan 分区 ⇒ **不带任何 Wi-Fi 组件**（反向断言）；分区布局不同（kernel 16M@`0x700000` + ubi 233M@`0x1700000`）；首刷走 `tftpboot` |
@@ -41,16 +41,14 @@
 
 ### 1. Build PonWrt XG-040G-MD
 
-- **产物**: `ponwrt-airoha-an7581-nokia_xg-040g-md-ubi-*-sysupgrade.itb`（+ `-initramfs-recovery.itb`）
-- **内置**: 中文 LuCI（**仅 bootstrap 主题**）、OpenClash、IPTV（`luci-app-iptv` + `luci-i18n-iptv-zh-cn`）、DDNS、attendedsysupgrade、package-manager、WireGuard、BBR、nft-fullcone、zram-swap、USB3 存储
+- **产物**: `immortalwrt-airoha-an7581-nokia_xg-040g-md-ubi-*-sysupgrade.itb`（+ `-initramfs-recovery.itb`）
+- **源码（2026-12-25 切换）**: [Kikoch/immortalwrt@pon-xg040g-inline-20261225](https://github.com/Kikoch/immortalwrt/tree/pon-xg040g-inline-20261225) — ImmortalWrt `b84931d5b`（Linux 6.18.68）官方结构 + `wuziwei/ponwrt-AN7581@3a4823e71` 的 232 个连贯 airoha 补丁/DTS/image + pbs05 PON 驱动/用户态内联包。不再用 `pbs05/ponwrt` 纯上游线。
+- **内置**: 中文 LuCI（**仅 bootstrap 主题**）、OpenClash、IPTV（`luci-app-iptv` + `luci-i18n-iptv-zh-cn`）、DDNS（`luci-app-ddns` + `luci-i18n-ddns-zh-cn` + `ddns-scripts-dnspod`）、WireGuard（`luci-proto-wireguard` + `wireguard-tools`）、U 盘 ext4 工具链（`e2fsprogs` / `blkid` / `fdisk`）、BBR、nft-fullcone、USB3 存储、NPU 观测插件
 - **PON 全栈**: `kmod-airoha-en7572` / `kmod-airoha-xpon` / `kmod-airoha-pon-frontend` / `airoha-ponctl` / `airoha-pond` / `luci-app-pon`
-- **现行构建策略（2026-11-04 起）**: 纯上游基线，只叠加两个上游自己已实测的定点修复，各自可开关：
-  - `patches/airoha-xpon/949-*`：MBI RX 溢出风暴触发 MAC epoch 复位（修 PPPoE 掉线后死锁，上游 issue #49）
-  - `patches/airoha-kernel/947-01/02`：AN7581 QDMA SRAM 拥塞剖面（修 lan2/lan3 卡 300–500M，上游 PR #64）
-  - 手动 dispatch 用 `mbi_fix=no` / `sram_fix=no` 分别关掉。不再自创补丁；CVE-2026-98432 的本地回移补丁已随内核 6.18.60 删除，不要回加。
-- **feeds**: 默认跟随源码自带的 `feeds.conf.default`（等同官方 CI）；`pin_feeds=yes` 才用 `configs/ponwrt/ponwrt-feeds.conf` 钉旧提交。钉旧 feeds 撞过上游组 ID，别「pin 不动只重编」造成混血。
-- **自动编译**: `auto-build-ponwrt.yml` 每 6 小时比对上游 HEAD，有更新才抬 pin 并触发构建；`force=yes` 可无条件构建一次。
-- **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`release`
+- **补丁策略**: 无构建期补丁注入 —— 947 QDMA LAN/WAN SRAM 拥塞剖面已逐字节静态内联在新树 `patches-6.18/`；949 MBI RX 溢出自愈由 r72 驱动自带（`rx_mbi_threshold` 模块参数，默认 0）；EN8811H 复位时序 10ms/20ms 已在新树 DTS 内。
+- **feeds**: 一律跟随源码自带 `feeds.conf.default`（官方 `immortalwrt/*` feeds），不再覆盖旧 pin 文件，避免谱系混血。
+- **自动编译**: `auto-build-ponwrt.yml` 每 6 小时比对 fork 分支 HEAD，有更新才抬 `refs/ponwrt.last-built-ref` 并触发构建；`force=yes` 可无条件构建一次。
+- **手动参数**: `source_ref`、`skip_verify`、`release`
 - **已验证**: XG-PON 光口、2.5G LAN（EN8811H）、PPPoE、低内存更新方案（`openclash_lowmem_update.sh`，每日 03:00 停服更新）
 
 ### 2. Build ImmortalWrt Cudy TR3000
@@ -129,13 +127,9 @@
 │   ├── verify-zwrt-f7005mv3.sh            # 线 4 入口: 分区红线 + 反向卡死 Wi-Fi 组件
 │   ├── verify-zwrt-g7615av5.sh            # 线 5 入口: 源码层 + 委托共用实现
 │   ├── board-patch-g7615v2.sh             # 线 3 board patch (从 workflow 提取, 162 行)
-│   ├── board-patch-g7615av5.sh            # 线 5 board patch (27 行)
-│   └── apply-pon-driver-patches.sh        # feeds install 后注入 949 补丁
-├── patches/
-│   ├── airoha-kernel/947-01, 947-02       # QDMA SRAM 拥塞剖面
-│   └── airoha-xpon/949-*                 # MBI RX 溢出复位
+│   └── board-patch-g7615av5.sh            # 线 5 board patch (27 行)
 ├── configs/
-│   ├── ponwrt/                            # extra.config / required-packages.txt / feeds.conf / diy-part1,2.sh
+│   ├── ponwrt/                            # extra.config / required-packages.txt / diy-part1,2.sh
 │   ├── cudy-tr3000/                       # extra.config / required-packages.txt / diy-part2.sh
 │   ├── zwrt-g7615v2/                      # extra.config / required-packages.txt
 │   ├── zwrt-f7005mv3/                     # extra.config / required-packages.txt

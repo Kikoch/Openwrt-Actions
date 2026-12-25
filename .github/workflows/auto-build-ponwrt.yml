@@ -2,7 +2,7 @@
 # PonWrt 上游更新自动编译看门狗 (Nokia XG-040G-MD)
 #
 # 职责:
-#   1. 每 6 小时检查 pbs05/ponwrt master HEAD
+#   1. 每 6 小时检查 Kikoch/immortalwrt 的 pon-xg040g-inline-20261225 分支 HEAD
 #   2. 与 refs/ponwrt.last-built-ref 里的 pin 比对（2026-12-19 外置，见下）
 #   3. 有变化 -> 更新 pin 文件 + 提交 [skip ci] + 触发构建
 #   4. 未变化 -> 什么都不做 (省 CI 配额)
@@ -59,10 +59,10 @@ jobs:
       - name: Resolve upstream HEAD and current pin
         id: resolve
         run: |
-          UP="$(git ls-remote https://github.com/pbs05/ponwrt HEAD | awk '{print $1}')"
+          UP="$(git ls-remote https://github.com/Kikoch/immortalwrt.git refs/heads/pon-xg040g-inline-20261225 | awk '{print $1}')"
           CUR="$(tr -d '[:space:]' < refs/ponwrt.last-built-ref 2>/dev/null || true)"
           if [ -z "$UP" ]; then
-            echo "::error::无法读取 pbs05/ponwrt HEAD (git ls-remote 失败或仓库不存在)"
+            echo "::error::无法读取 Kikoch/immortalwrt@pon-xg040g-inline-20261225 HEAD (git ls-remote 失败或分支不存在)"
             exit 1
           fi
           if [ -z "$CUR" ]; then
@@ -102,7 +102,7 @@ jobs:
             echo "pin 未变 (force 场景), 无需提交"
             exit 0
           fi
-          git commit -m "chore(ponwrt): auto-build ref pbs05/ponwrt@$UP [skip ci]"
+          git commit -m "chore(ponwrt): auto-build ref Kikoch/immortalwrt@pon-xg040g-inline-20261225 $UP [skip ci]"
           # 推送竞态: 期间若有别的提交先进来, rebase 后重试一次
           if ! git push; then
             echo "push 失败, 尝试 rebase 后重试"
