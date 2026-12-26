@@ -150,3 +150,78 @@ echo "[6] G7615V2 BOM swap 批次 LED 丝印对齐确认"
 # （DTS 内容校验的权威实现在 scripts/verify-zwrt-g7615v2.sh §2c）
 echo "[7] DTS: downstream FTTR 接线由上游 78e5fc46 原生提供，跳过本地 patch"
 
+
+# --- 8) 修复内核 RTNL 断言：741 补丁 TUN 收包路径残留 br_fdb_find_port() ---
+# 上游 406 已提供 RCU 安全的 zx279133_br_fdb_find_port_rcu()（基于
+# ndo_fill_forward_path，无 ASSERT_RTNL），并把 370 引入的调用切了过去；
+# 但 741-net-zx279132-g7615-wan-lan-up-port.patch 在 zx279133-main.c 的
+# TUN 收包路径另留了一处 br_fdb_find_port(ctx->lan_br_dev, dmac, ctx->lan_vid)，
+# 在 __netif_receive_skb_core 的 RCU 上下文触发
+# "RTNL: assertion failed at net/bridge/br_fdb.c (244)" WARN。
+# 修法：把 406 的 RCU 查找函数从 static 提升为模块内可见 + 在 zx279133.h
+# 声明，并把 741 的残留调用切过去；两个 .c 同编进 npu.ko，无需 EXPORT_SYMBOL。
+P406=target/linux/zte/patches-7.3/406-net-zx279133-direct-multiport-wan.patch
+P741=target/linux/zte/patches-7.3/741-net-zx279132-g7615-wan-lan-up-port.patch
+grep -q 'zx279133_br_fdb_find_port_rcu' "$P406" \
+  || { echo "FATAL: $P406 不含 zx279133_br_fdb_find_port_rcu —— pin 变动, 需人工复核"; exit 1; }
+if grep -q 'out_dev = zx279133_br_fdb_find_port_rcu' "$P741"; then
+  echo "[8] RTNL: 上游已原生修复 741 残留调用, 跳过本地改写"
+else
+python3 - "$P406" "$P741" <<'PY'
+import re, sys
+p406, p741 = sys.argv[1], sys.argv[2]
+
+def check_hunks(text, path):
+    cur = None
+    for l in text.splitlines(keepends=True):
+        m = re.match(r'^@@ -(\d+),(\d+) \+(\d+),(\d+) @@', l)
+        if m:
+            if cur: assert cur['o'] == cur['old'] and cur['n'] == cur['new'], (path, cur)
+            cur = {'old': int(m.group(2)), 'new': int(m.group(4)), 'o': 0, 'n': 0}
+            continue
+        if cur is None: continue
+        if l.startswith(('--- ', '+++ ', 'diff ', '---\n')):
+            assert cur['o'] == cur['old'] and cur['n'] == cur['new'], (path, cur)
+            cur = None; continue
+        if l.startswith('+'): cur['n'] += 1
+        elif l.startswith('-'): cur['o'] += 1
+        else: cur['o'] += 1; cur['n'] += 1
+    if cur: assert cur['o'] == cur['old'] and cur['n'] == cur['new'], (path, cur)
+
+s406 = open(p406, encoding='utf-8').read()
+s741 = open(p741, encoding='utf-8').read()
+
+# 1) 406: static -> module-wide within npu.ko
+a = ("+static struct net_device *\n"
+     "+zx279133_br_fdb_find_port_rcu(struct net_device *br_dev,\n")
+b = ("+struct net_device *\n"
+     "+zx279133_br_fdb_find_port_rcu(struct net_device *br_dev,\n")
+assert s406.count(a) == 1, '406 static anchor'
+s406 = s406.replace(a, b, 1)
+
+# 2) 406: declare in zx279133.h (included by zx279133-main.c)
+a = "@@ -9,15 +9,54 @@\n"
+assert s406.count(a) == 1, '406 header hunk anchor'
+s406 = s406.replace(a, "@@ -9,15 +9,57 @@\n", 1)
+a = (" #include \"zx279133-stats.h\"\n"
+     " #include \"zx279133-lan.h\"\n"
+     " #include \"zx279133-qos.h\"\n")
+b = a + ("+\n"
+         "+struct net_device *zx279133_br_fdb_find_port_rcu(struct net_device *br_dev,\n"
+         "+					       const u8 *addr, u16 vid);\n")
+assert s406.count(a) == 1, '406 header include anchor'
+s406 = s406.replace(a, b, 1)
+
+# 3) 741: switch the remaining RTNL-guarded call to RCU-safe lookup
+a = "+		out_dev = br_fdb_find_port(ctx->lan_br_dev, dmac, ctx->lan_vid);\n"
+b = "+		out_dev = zx279133_br_fdb_find_port_rcu(ctx->lan_br_dev, dmac, ctx->lan_vid);\n"
+assert s741.count(a) == 1, '741 caller anchor'
+s741 = s741.replace(a, b, 1)
+
+check_hunks(s406, p406)
+check_hunks(s741, p741)
+open(p406, 'w', encoding='utf-8').write(s406)
+open(p741, 'w', encoding='utf-8').write(s741)
+print('[8] RTNL: switched 741 zx279133-main.c to zx279133_br_fdb_find_port_rcu')
+PY
+fi
