@@ -30,7 +30,7 @@
 #   EXPECT_BOARD=nokia,xg-040g-md-ubi \
 #   REQUIRED_PKGS=configs/ponwrt/ponwrt-required-packages.txt \
 #   FORBID_PKGS="luci-app-upnp miniupnpd-nftables" \
-#   SOURCE_URL=https://github.com/Kikoch/immortalwrt.git \
+#   SOURCE_URL=https://github.com/pbs05/ponwrt \
 #   SOURCE_REF=<sha> \
 #   bash scripts/verify-firmware.sh
 #
