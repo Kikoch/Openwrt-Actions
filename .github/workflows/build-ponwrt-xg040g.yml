@@ -286,16 +286,20 @@ jobs:
     - name: Update feeds
       run: cd openwrt && ./scripts/feeds update -a
 
-    - name: Install feeds
-      run: cd openwrt && ./scripts/feeds install -a
-
     # 2026-12-27: immortalwrt/packages 3a9f8b5d42 移除 feeds/packages/lang/rust/,
     # pon_userspace 的 airoha-ponctl / airoha-pon-daemons 仍引用旧路径 -> 迁到核心助手。
+    # Update feeds 会 dump 每个 Makefile 生成 feeds/<name>.index, 旧 include 会导致
+    # 两处 "ERROR: please fix ...Makefile" 且 index 缺包定义；迁移后重刷 pon_userspace
+    # 索引，保证 Install feeds 拿到完整包定义。
     - name: Fix pon_userspace Rust include (packages feed 移除 rust/host)
       run: |
         chmod +x scripts/fix-pon-userspace-rust-include.sh
         cd openwrt
         "$GITHUB_WORKSPACE/scripts/fix-pon-userspace-rust-include.sh"
+        ./scripts/feeds update pon_userspace
+
+    - name: Install feeds
+      run: cd openwrt && ./scripts/feeds install -a
 
     # 必须放在 feeds install 之后: airoha-xpon 驱动在 pon_drivers feed 里,
     # 而 feeds 源码要 update 之后才存在 (diy-part1 阶段还没有)。
