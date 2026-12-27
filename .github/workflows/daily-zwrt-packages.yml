@@ -10,6 +10,8 @@
 #
 # 注意：OpenWrt 的 APK 构建仍依赖工具链与内核头文件，因此单次也是完整编译
 # （靠 base_ref 维度的 dl/ccache 缓存降耗时）；区别只在**不发布固件、设备不重启**。
+# 短路：开头比对上游 HEAD 与 gh-pages:packages/<device>/source.json 的 upstream_head，
+# 无新提交且底座未变则直接跳过，避免每天空跑三设备完整编译；手动 dispatch 可 force=true。
 name: Daily ZWRT userspace APK feed
 
 on:
@@ -29,6 +31,11 @@ on:
         description: 覆盖上游 HEAD ref (留空=fxfall/ZWRT next)
         required: false
         default: ''
+      force:
+        description: 上游无变更也强制重建
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -89,8 +96,18 @@ jobs:
         echo "BASE_REF=$BASE_REF" >> "$GITHUB_ENV"
         echo "当前底座: $DEVICE @ ${BASE_REF:0:12} -> 上游 HEAD: ${UPSTREAM_REF}"
 
+    - name: Check upstream delta (short-circuit)
+      id: upstream
+      if: steps.base.outputs.skip != 'true' && github.event.inputs.force != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEVICE: ${{ matrix.device }}
+        BASE_REF: ${{ env.BASE_REF }}
+      run: bash "$GITHUB_WORKSPACE/scripts/check-upstream-shortcircuit.sh"
+
     - name: Free build space
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       run: |
         sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
                     /usr/share/swift /opt/hostedtoolcache /usr/local/share/boost \
@@ -99,7 +116,7 @@ jobs:
         sudo docker image prune -af >/dev/null 2>&1 || true
 
     - name: Initialization environment
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       env:
         DEBIAN_FRONTEND: noninteractive
       run: |
@@ -118,7 +135,7 @@ jobs:
         sudo chown $USER:$GROUPS /workdir
 
     - name: Clone ZWRT source (device base commit)
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       working-directory: /workdir
       run: |
         git clone "$UPSTREAM_REPO_URL" openwrt
@@ -130,7 +147,7 @@ jobs:
         UPSTREAM_REPO_URL: https://github.com/${{ env.UPSTREAM_REPO }}
 
     - name: Sync feeds.conf.default from upstream HEAD
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         HEAD_REF: ${{ env.UPSTREAM_REF }}
@@ -144,7 +161,7 @@ jobs:
         fi
 
     - name: Install stable APK signing key
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
@@ -159,7 +176,7 @@ jobs:
         }
 
     - name: Inject APK feed defaults
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         DEVICE: ${{ matrix.device }}
@@ -167,7 +184,7 @@ jobs:
       run: bash "$GITHUB_WORKSPACE/scripts/inject-fwupdate-defaults.sh"
 
     - name: Cache downloads (dl/)
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/dl
@@ -177,7 +194,7 @@ jobs:
           zwrt-dl-
 
     - name: Cache ccache
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/.ccache
@@ -187,7 +204,7 @@ jobs:
           zwrt-daily-ccache-${{ matrix.device }}-
 
     - name: Update and install feeds (follow upstream HEAD)
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       run: |
         cd openwrt
         if grep -q '^src-git luci https://github.com/fxfall/luci.git^960e733' feeds.conf.default; then
@@ -197,11 +214,11 @@ jobs:
         ./scripts/feeds install -a
 
     - name: Apply board patches
-      if: steps.base.outputs.skip != 'true' && matrix.board_patch != ''
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true' && matrix.board_patch != ''
       run: cd openwrt && bash "$GITHUB_WORKSPACE/${{ matrix.board_patch }}"
 
     - name: Sync upstream userspace packages
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -210,7 +227,7 @@ jobs:
       run: bash "$GITHUB_WORKSPACE/scripts/sync-upstream-userspace.sh"
 
     - name: Prepare config
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         CONFIG_FILE: ${{ matrix.config_file }}
@@ -236,7 +253,7 @@ jobs:
         make defconfig
 
     - name: Download and compile userspace packages
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         CCACHE_DIR: /workdir/openwrt/.ccache
@@ -254,7 +271,7 @@ jobs:
         ls -l bin/packages/*/*/*.apk | head -20
 
     - name: Build userspace APK feed
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         DEVICE: ${{ matrix.device }}
@@ -264,12 +281,14 @@ jobs:
 
     - name: Publish APK feed
       id: publish
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         DEVICE: ${{ matrix.device }}
         FEED_OUT: ${{ runner.temp }}/zwrt-daily-feed
-        SOURCE_REF: ${{ env.UPSTREAM_REF }}
+        BASE_REF: ${{ env.BASE_REF }}
+        UPSTREAM_HEAD: ${{ env.UPSTREAM_HEAD }}
+        SOURCE_REF: ${{ env.UPSTREAM_HEAD || env.UPSTREAM_REF }}
       run: bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
 
     # 仅 auto-track 派发（带具体 upstream SHA）时推进基线；

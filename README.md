@@ -35,6 +35,10 @@
 | 04:15 | `15 20 * * *` | `daily-ponwrt-packages.yml` | PonWrt 日更组件 APK（兜底刷新） |
 | 05:30 | `30 21 * * *` | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 上游探测（独立线） |
 
+**日更短路**：两条 `daily-*packages.yml` 开头比对上游 HEAD 与 `gh-pages:packages/<device>/source.json` 记录的
+`upstream_head`（同时校验 `base_ref`），一致则直接跳过整场编译，不消耗 clone / feeds / 工具链开销；
+`source.json` 由 `publish-apk-feed.sh` 在每次 feed 发布时幂等写入。手动派发可用 `force=true` 强制重建。
+
 两条追新流同窗口错峰 5 分钟，避免同时 push `main` 更新各自基线文件；两条日更流同样错峰 5 分钟，避免 `gh-pages` 推送竞争。
 ZWRT 基线 `refs/zwrt-next.last-built-ref` 由**构建/日更完整发布成功后**回写（`scripts/advance-zwrt-baseline.sh`），派发失败或编译失败都不推进，次日自动重试；PonWrt 基线同理。
 
@@ -198,6 +202,7 @@ ZWRT 基线 `refs/zwrt-next.last-built-ref` 由**构建/日更完整发布成功
 │   ├── apply-pon-driver-patches.sh        # feeds install 后注入 949 补丁
 │   ├── inject-fwupdate-defaults.sh        # 注入 APK 签名公钥 / apk 源 / (可选) fwupdate 默认值
 │   ├── check-kernel-delta.sh              # 上游 BASE..HEAD 内核/平台路径变更判定
+│   ├── check-upstream-shortcircuit.sh     # 日更流短路: 上游 HEAD 与已发布 source.json 一致则跳过
 │   ├── sync-upstream-userspace.sh         # 在底座源码树上仅同步上游用户态 package/ 变更
 │   ├── write-base-manifest.sh             # 写出 gh-pages:base/<device>.json 底座信息
 │   ├── prepare-fwupdate-release.sh        # 生成 fwupdate 兼容 .bin 与 Release tag

@@ -2,13 +2,20 @@
 # 把 build-apk-feed.sh 产出的 packages/<device>/ 推送到 gh-pages 分支（GitHub Pages）。
 # 三设备并行构建时各自只写自己的 packages/<device>/，重试时重新取远端最新状态再落盘。
 #
-# 依赖环境变量：GITHUB_WORKSPACE, DEVICE, FEED_OUT, SOURCE_REF
+# 同时写 packages/<device>/source.json（记录已处理的上游 HEAD 与底座），
+# 供 daily-*packages.yml 的「上游无变更就跳过」短路判定使用；仅三字段保证幂等。
+#
+# 依赖环境变量：GITHUB_WORKSPACE, DEVICE, FEED_OUT, SOURCE_REF,
+#   UPSTREAM_HEAD（可选，默认 SOURCE_REF）, BASE_REF（可选）
 set -euo pipefail
 
 DEVICE="${DEVICE:?DEVICE 必填}"
 FEED_OUT="${FEED_OUT:?FEED_OUT 必填}"
 SRC="${FEED_OUT}/${DEVICE}"
 [ -f "$SRC/packages.adb" ] || { echo "::error::缺少 ${SRC}/packages.adb" >&2; exit 1; }
+
+UPSTREAM_HEAD="${UPSTREAM_HEAD:-${SOURCE_REF:-unknown}}"
+BASE_REF="${BASE_REF:-unknown}"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -25,6 +32,14 @@ for i in 1 2 3 4 5; do
   mkdir -p "$WORK/packages"
   rm -rf "$WORK/packages/$DEVICE"
   cp -a "$SRC" "$WORK/packages/$DEVICE"
+  python3 - "$WORK/packages/$DEVICE/source.json" "$DEVICE" "$BASE_REF" "$UPSTREAM_HEAD" <<'PY'
+import json, sys
+path, device, base_ref, upstream_head = sys.argv[1:5]
+with open(path, "w") as f:
+    json.dump({"device": device, "base_ref": base_ref, "upstream_head": upstream_head},
+              f, ensure_ascii=False, indent=2, sort_keys=True)
+    f.write("\n")
+PY
   cp -f "$FEED_OUT/public-key.pem" "$WORK/public-key.pem"
   git -C "$WORK" add -A
   if git -C "$WORK" diff --cached --quiet; then

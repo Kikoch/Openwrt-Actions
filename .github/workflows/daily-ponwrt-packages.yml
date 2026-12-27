@@ -6,6 +6,8 @@
 # 设备 apk update && apk upgrade 即可跟上游最新，无需 sysupgrade 重启。
 #
 # PonWrt 上游自带 luci-app-package-manager，不提供 fwupdate；整包升级仍走 sysupgrade。
+# 短路：开头比对上游 HEAD 与 gh-pages:packages/<device>/source.json 的 upstream_head，
+# 无新提交且底座未变则直接跳过；手动 dispatch 可 force=true。
 name: Daily PonWrt userspace APK feed
 
 on:
@@ -19,6 +21,11 @@ on:
         description: 覆盖 PonWrt HEAD ref (留空=master)
         required: false
         default: ''
+      force:
+        description: 上游无变更也强制重建
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -62,8 +69,18 @@ jobs:
         echo "BASE_REF=$BASE_REF" >> "$GITHUB_ENV"
         echo "当前底座: ${BASE_REF:0:12} -> 上游 HEAD: ${UPSTREAM_REF}"
 
+    - name: Check upstream delta (short-circuit)
+      id: upstream
+      if: steps.base.outputs.skip != 'true' && github.event.inputs.force != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEVICE: ${{ env.DEVICE }}
+        BASE_REF: ${{ env.BASE_REF }}
+      run: bash "$GITHUB_WORKSPACE/scripts/check-upstream-shortcircuit.sh"
+
     - name: Free build space
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       run: |
         sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
                     /usr/share/swift /opt/hostedtoolcache /usr/local/share/boost \
@@ -72,7 +89,7 @@ jobs:
         sudo docker image prune -af >/dev/null 2>&1 || true
 
     - name: Initialization environment
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       env:
         DEBIAN_FRONTEND: noninteractive
       run: |
@@ -91,7 +108,7 @@ jobs:
         sudo chown $USER:$GROUPS /workdir
 
     - name: Clone PonWrt source (device base commit)
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       working-directory: /workdir
       run: |
         git clone "https://github.com/${UPSTREAM_REPO}" openwrt
@@ -101,7 +118,7 @@ jobs:
         ln -sf /workdir/openwrt "$GITHUB_WORKSPACE/openwrt"
 
     - name: Sync feeds.conf.default from upstream HEAD
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         HEAD_REF: ${{ env.UPSTREAM_REF }}
@@ -115,7 +132,7 @@ jobs:
         fi
 
     - name: Install stable APK signing key
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
@@ -130,7 +147,7 @@ jobs:
         }
 
     - name: Inject APK feed defaults
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         DEVICE: ${{ env.DEVICE }}
@@ -138,7 +155,7 @@ jobs:
       run: bash "$GITHUB_WORKSPACE/scripts/inject-fwupdate-defaults.sh"
 
     - name: Cache downloads (dl/)
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/dl
@@ -148,7 +165,7 @@ jobs:
           ponwrt-dl-
 
     - name: Cache ccache
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/.ccache
@@ -158,23 +175,23 @@ jobs:
           ponwrt-ccache-
 
     - name: Run DIY part1
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       run: |
         chmod +x "$DIY_P1_SH"
         cd openwrt && "$GITHUB_WORKSPACE/$DIY_P1_SH"
 
     - name: Update and install feeds (follow upstream HEAD)
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       run: cd openwrt && ./scripts/feeds update -a && ./scripts/feeds install -a
 
     - name: Apply PON driver patches
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       run: |
         chmod +x scripts/apply-pon-driver-patches.sh
         cd openwrt && "$GITHUB_WORKSPACE/scripts/apply-pon-driver-patches.sh"
 
     - name: Sync upstream userspace packages
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -183,14 +200,14 @@ jobs:
       run: bash "$GITHUB_WORKSPACE/scripts/sync-upstream-userspace.sh"
 
     - name: Load configuration
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       run: |
         chmod +x "$DIY_P2_SH"
         cd openwrt && "$GITHUB_WORKSPACE/$DIY_P2_SH"
 
     - name: Download and compile userspace packages
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         CCACHE_DIR: /workdir/openwrt/.ccache
@@ -204,7 +221,7 @@ jobs:
         ls -l bin/packages/*/*/*.apk | head -20
 
     - name: Build userspace APK feed
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         DEVICE: ${{ env.DEVICE }}
@@ -213,10 +230,12 @@ jobs:
       run: bash "$GITHUB_WORKSPACE/scripts/build-apk-feed.sh"
 
     - name: Publish APK feed
-      if: steps.base.outputs.skip != 'true'
+      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
         DEVICE: ${{ env.DEVICE }}
         FEED_OUT: ${{ runner.temp }}/ponwrt-daily-feed
-        SOURCE_REF: ${{ env.UPSTREAM_REF }}
+        BASE_REF: ${{ env.BASE_REF }}
+        UPSTREAM_HEAD: ${{ env.UPSTREAM_HEAD }}
+        SOURCE_REF: ${{ env.UPSTREAM_HEAD || env.UPSTREAM_REF }}
       run: bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
