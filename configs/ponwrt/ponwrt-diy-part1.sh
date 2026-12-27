@@ -122,14 +122,14 @@ grep -nE '^#[[:space:]]*$' feeds.conf.default && {
 #       三级阈值 + DEI 半值边界 + 250us 动态重算, 只对
 #       airoha_is_7581() 且 QDMA0/QDMA1 且 16384 描述符池生效。
 #
-# 状态 (2026-11-10 复核): PR #64 仍是 open + draft, 未合并;
-#       ponwrt HEAD d9dd3a49 的 patches-6.18/ 里没有 947-*, Linux 主线
-#       airoha_regs.h 也没有 REG_TXQ_DYN_*_THR。两个补丁都未被上游吸收。
-#       本线 REPO_REF 已于 2026-11-10 抬到 d9dd3a49 (内核 6.18.60),
-#       已在 6.18.60 源码上按字母序 git apply 完整 172 个上游补丁 (172/172 通过),
-#       再链式应用 947-01 -> 947-02 均成功, 落地断言与编译期依赖符号全部存在。
-#       所以只能继续本地叠加。
-#       关闭方式: 手动运行 workflow 时设 sram_fix=no。
+# 状态 (2026-12-27 复核): 上游已合入 PR #64 同款补丁 ——
+#       pbs05/ponwrt@c2dec6dfb 的 target/linux/airoha/patches-6.18/ 自带
+#       947-net-airoha-initialize-{lan,wan}-sram-congestion.patch,
+#       与本地 947-01/02 逐字节一致。再往同目录复制会造成重复打补丁,
+#       内核 patch-kernel.sh 直接失败 -> target/linux failed to build
+#       (run 52117159254 实测)。
+#       因此下面按 sha256 做幂等注入: 上游已含同内容补丁就跳过,
+#       仅在上游回退/未合入时才补上。sram_fix=no 仍可强制关闭。
 #
 # 两个补丁有依赖: WAN 那个的上下文引用 LAN 那个新加的函数,
 # 必须严格按 01 -> 02 顺序应用, 文件名前缀已保证字母序。
@@ -142,16 +142,33 @@ if [ "$SRAM_FIX" = "1" ]; then
     echo "FATAL: 找不到 $DEST (target/linux/airoha 布局变了?)"
     exit 1
   fi
+  INJECTED=0
   for p in 947-01-net-airoha-initialize-lan-sram-congestion.patch \
            947-02-net-airoha-initialize-wan-sram-congestion.patch; do
     if [ ! -f "$PATCH_ROOT/$p" ]; then
       echo "FATAL: 缺少 $PATCH_ROOT/$p"
       exit 1
     fi
+    # 按内容哈希判定, 不受上游改文件名影响: 已存在同内容补丁就绝不重复注入
+    HASH="$(sha256sum "$PATCH_ROOT/$p" | awk '{print $1}')"
+    if sha256sum "$DEST"/*.patch 2>/dev/null | grep -qi "^$HASH"; then
+      echo "上游已含同内容补丁, 跳过注入: $p"
+      continue
+    fi
+    # 防止上游改了内容但文件名仍是 947-01/02 的旧副本残留
+    if [ -f "$DEST/$p" ]; then
+      echo "FATAL: $DEST/$p 已存在但内容不同, 需人工核对上游 947 补丁差异"
+      exit 1
+    fi
     cp "$PATCH_ROOT/$p" "$DEST/$p"
     echo "已安装内核补丁: $DEST/$p"
+    INJECTED=$((INJECTED + 1))
   done
-  echo "=== 947 SRAM 拥塞剖面已注入: AN7581 QDMA0(16K池) 按 SDK 阈值初始化 ==="
+  if [ "$INJECTED" -gt 0 ]; then
+    echo "=== 947 SRAM 拥塞剖面已注入 $INJECTED 个补丁: AN7581 QDMA0(16K池) 按 SDK 阈值初始化 ==="
+  else
+    echo "=== 947 SRAM 拥塞剖面已由上游提供, 无需本地注入 ==="
+  fi
 else
   echo "=== WITH_SRAM_FIX=0: 跳过 947 SRAM 拥塞剖面 (上游默认行为) ==="
 fi

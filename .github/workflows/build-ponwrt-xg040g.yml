@@ -10,10 +10,11 @@
 #       修法: 风暴达阈值(32次/60s)触发 MAC epoch 复位
 #       实测: 死锁 463s + 手动 network restart -> 17.6s 全自动 (两型号验证)
 #       应用点: feeds install 之后改 pon_drivers feed 源码
-#   - patches/airoha-kernel/: 上游 PR #64 (draft) 的 947 SRAM 拥塞剖面
+#   - patches/airoha-kernel/: 上游 PR #64 的 947 SRAM 拥塞剖面
 #       症状: lan2/lan3 互联网方向卡 300-500M, lan1/lan4 正常
 #       修法: AN7581 QDMA0/QDMA1 按 SDK 16K SRAM 剖面初始化动态阈值
-#       应用点: diy-part1 复制进 target/linux/airoha/patches-6.18/
+#       应用点: diy-part1 按 sha256 幂等注入; 上游 c2dec6dfb 已自带同款补丁,
+#               此时自动跳过, 避免重复打补丁导致 target/linux failed (run 52117159254)
 #   开关: 手动 dispatch 时 mbi_fix=no / sram_fix=no 可分别关掉
 #
 # 2026-11-03 曾改为纯上游零补丁 (run #23 补丁被上游覆盖 / run #36 组 ID 碰撞)。
@@ -78,7 +79,7 @@ on:
           - "yes"
           - "no"
       sram_fix:
-        description: "应用 947 SRAM 拥塞剖面 (上游 PR #64 draft, 修 lan2/lan3 卡 500M)"
+        description: "本地补 947 SRAM 剖面 (上游 c2dec6dfb 已内置同款, 仅回退时生效)"
         required: false
         default: "yes"
         type: choice
@@ -376,14 +377,17 @@ jobs:
           # 以前这里接着 `make -j1` 做全树串行兜底 —— 那等于把剩下的活儿全部单核串行化,
           # 失败点稍微靠前一点, 30 分钟就能变成 3 小时。改成: 从日志抓出失败的包, 定点重编。
           echo "### [$(ts)] make -j$JOBS 失败, 转入定点重编"
-          FAILED="$(grep -oE 'package/[^ ]+ failed to build' "$LOG" | sed 's/ failed to build//' | sort -u || true)"
+          # target/linux 失败时 OpenWrt 的子 make 默认静默, 日志里只剩一行
+          # "ERROR: target/linux failed to build." —— 必须把它也列入定点重编,
+          # 靠 V=s -j1 把真正的内核补丁/编译报错打出来 (run 52117159254 教训)。
+          FAILED="$(grep -oE '(package/[^ ]+|target/linux) failed to build' "$LOG" | sed 's/ failed to build//' | sort -u || true)"
           if [ -z "$FAILED" ]; then
             echo "### 日志里没抓到 'failed to build', 原样重试一次"
             make -j"$JOBS" 2>&1 | tee -a "$LOG" || rc=$?
           else
-            echo "### 失败包: $(printf '%s ' $FAILED)"
+            echo "### 失败目标: $(printf '%s ' $FAILED)"
             for p in $FAILED; do
-              echo "### [$(ts)] 定点重编 $p"
+              echo "### [$(ts)] 定点重编 $p (V=s -j1)"
               make "$p/compile" V=s -j1 2>&1 | tee -a "$LOG" \
                 || echo "### $p 定点重编未通过, 先跑完剩余目标再定论"
             done
@@ -398,14 +402,25 @@ jobs:
           set +e
           echo "===== 编译失败: 摘要 ====="
           # OpenWrt 的失败行形如 "    ERROR: package/feeds/packages/yq failed to build."
-          grep -E '^[[:space:]]*ERROR: package/.* failed to build' "$LOG" | sort -u | while IFS= read -r line; do
+          # 内核则形如 "    ERROR: target/linux failed to build."
+          grep -E '^[[:space:]]*ERROR: (package/.*|target/linux) failed to build' "$LOG" | sort -u | while IFS= read -r line; do
             echo "::error::${line#*ERROR: }"
           done
           # 再给几条上下文: 真正的报错原因通常在失败行前面几十行
-          echo "===== 失败包附近的报错 (去重后至多 30 行) ====="
-          grep -nE '^[[:space:]]*ERROR: package/.* failed to build' "$LOG" | tail -1 | cut -d: -f1 | {
+          echo "===== 失败目标附近的报错 (去重后至多 30 行) ====="
+          grep -nE '^[[:space:]]*ERROR: (package/.*|target/linux) failed to build' "$LOG" | tail -1 | cut -d: -f1 | {
             IFS= read -r ln && awk -v ln="$ln" 'NR>=ln-60 && NR<=ln' "$LOG"
-          } | grep -E 'Error [0-9]+|No such|No required|no required|failed|cannot find|Permission denied|go get ' | sort -u | head -30
+          } | grep -E 'Error [0-9]+|No such|No required|no required|failed|cannot find|Permission denied|go get |patch does not apply|Hunk #|apply ' | sort -u | head -30
+          # 若是内核失败, 把 V=s 定点重编的真实报错抬成公开可读的 ::error:: 注解
+          if [ -n "${FAILED:-}" ] && printf '%s\n' "$FAILED" | grep -qx 'target/linux'; then
+            echo "===== 内核 V=s 报错尾部 ====="
+            KLOG="$(grep -n '定点重编 target/linux' "$LOG" | tail -1 | cut -d: -f1)"
+            if [ -n "$KLOG" ]; then
+              tail -n +"$KLOG" "$LOG" | grep -aE 'patch|Hunk|error:|Error |failed|FATAL|no such file' | tail -40
+              esc() { local s="${1//%/%25}"; printf '%s' "${s//$'\n'/%0A}"; }
+              echo "::error::$(esc "target/linux 内核失败 (V=s):$(printf '\n') $(tail -n +"$KLOG" "$LOG" | tail -40)")"
+            fi
+          fi
           echo "===== 日志最后 150 行 ====="
           tail -150 "$LOG"
           exit 1
