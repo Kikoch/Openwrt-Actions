@@ -4,7 +4,7 @@
 # 手动/自动显式传 source_ref 时优先用 source_ref。
 # 注意：改 _zwrt-build.yml 由 V2 线的 push.paths 触发验证构建，
 # 本线不重复触发，避免三路 3h 编译浪费算力。
-name: Build ZWRT F7005MV3（机型）
+name: Build ZWRT F7005MV3
 'on':
   repository_dispatch:
     types:
