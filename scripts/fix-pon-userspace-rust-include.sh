@@ -7,10 +7,24 @@
 #   Makefile:15: .../feeds/packages/lang/rust/rust-package.mk: No such file or directory
 #
 # pbs05/ponwrt 核心 (c2dec6dfb) 自带 include/rust-package.mk + tools/rust +
-# package/libs/libstd-rust，配合 CONFIG_RUST_TOOLCHAIN_PREBUILT=y 即可原生构建 Rust 包。
-# 本脚本在 feeds update/install 之后把这两个 Makefile 迁到核心助手并去掉 rust/host；
+# package/libs/libstd-rust，配合 CONFIG_RUST_TOOLCHAINOPTS=y /
+# CONFIG_RUST_TOOLCHAIN_PREBUILT=y / # CONFIG_RUST_PREFER_DYNAMIC is not set 即可原生构建 Rust 包。
+#
+# 核心 rust-package.mk 的 cargo 调用固定带 --offline --locked，要求包自带 vendor/
+# 与 .cargo/config.toml。airoha-pon-daemons 依赖 crates.io 的 aes/cmac 等 15 个
+# crate，上游 Makefile 未做 vendor，因此打包 configs/ponwrt/airoha-pon-daemons-vendor.tar.gz
+# (按 Cargo.lock 校验逐个下载生成)，本脚本复制到 dl/ 并注入 Build/Prepare 解压。
 # 幂等：上游 pon_userspace 修复后自动跳过，不重复改写。
 set -eu
+
+WORKSPACE="${GITHUB_WORKSPACE:-$(cd .. && pwd)}"
+VENDOR_TARBALL="${WORKSPACE}/configs/ponwrt/airoha-pon-daemons-vendor.tar.gz"
+if [ ! -f "$VENDOR_TARBALL" ]; then
+  echo "FATAL: 缺离线 vendor 包 $VENDOR_TARBALL" >&2
+  exit 1
+fi
+mkdir -p dl
+cp -f "$VENDOR_TARBALL" dl/airoha-pon-daemons-vendor.tar.gz
 
 python3 - <<'PY'
 from pathlib import Path
@@ -50,4 +64,23 @@ for rel in targets:
         print(f"[rust-compat] 已迁移 {rel} -> {NEW} 并移除 rust/host")
     else:
         print(f"[rust-compat] {rel} 无需修改（上游已兼容）")
+
+# 注入离线 vendor 解压到 airoha-pon-daemons 的 Build/Prepare
+DAEMONS = Path("feeds/pon_userspace/airoha-pon-daemons/Makefile")
+VENDOR_MARK = "airoha-pon-daemons-vendor.tar.gz"
+if DAEMONS.is_file():
+    s = DAEMONS.read_text(encoding="utf-8")
+    if VENDOR_MARK not in s:
+        anchor = "\t$(CP) ./src/src $(PKG_BUILD_DIR)/\n"
+        inject = (
+            "\tmkdir -p $(PKG_BUILD_DIR)/.cargo\n"
+            "\ttar -xzf $(TOPDIR)/dl/airoha-pon-daemons-vendor.tar.gz -C $(PKG_BUILD_DIR)\n"
+        )
+        if anchor not in s:
+            raise SystemExit("FATAL: airoha-pon-daemons Makefile 的 Build/Prepare 锚点变化，请人工核对")
+        s = s.replace(anchor, anchor + inject, 1)
+        DAEMONS.write_text(s, encoding="utf-8")
+        print("[rust-compat] 已注入 airoha-pon-daemons 离线 vendor 解压")
+    else:
+        print("[rust-compat] airoha-pon-daemons 离线 vendor 已注入")
 PY
