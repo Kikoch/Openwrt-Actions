@@ -529,6 +529,7 @@ jobs:
       if: steps.apk_feed.outcome == 'success' && !cancelled()
       shell: bash
       env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         DEVICE: xg-040g-md
         FEED_OUT: ${{ runner.temp }}/ponwrt-apk-feed
       run: bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"

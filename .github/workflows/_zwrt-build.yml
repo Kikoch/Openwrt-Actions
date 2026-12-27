@@ -551,6 +551,8 @@ jobs:
       id: apk_feed_publish
       shell: bash
       if: (inputs.release == 'no' || steps.create_release.outcome == 'success') && steps.apk_feed.outcome == 'success' && !cancelled()
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         set -euo pipefail
         bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
@@ -558,6 +560,8 @@ jobs:
       id: kmod_feed_publish
       shell: bash
       if: (inputs.release == 'no' || steps.create_release.outcome == 'success') && steps.kmod_feed.outcome == 'success' && !cancelled()
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         set -euo pipefail
         bash "$GITHUB_WORKSPACE/scripts/publish-kmod-feed.sh"

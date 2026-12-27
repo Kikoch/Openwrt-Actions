@@ -284,6 +284,7 @@ jobs:
       if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         DEVICE: ${{ matrix.device }}
         FEED_OUT: ${{ runner.temp }}/zwrt-daily-feed
         BASE_REF: ${{ env.BASE_REF }}

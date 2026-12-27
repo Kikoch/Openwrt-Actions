@@ -18,14 +18,32 @@ UPSTREAM_HEAD="${UPSTREAM_HEAD:-${SOURCE_REF:-unknown}}"
 BASE_REF="${BASE_REF:-unknown}"
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+ERR_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK" "$ERR_DIR"' EXIT
 git -C "$WORK" init -q -b gh-pages
+
+# actions/checkout 把 GH_TOKEN 写进 $GITHUB_WORKSPACE/.git/config 的 extraheader，
+# 本脚本另起临时仓库推 gh-pages，必须自行注入认证，否则 push 报
+# "could not read Username for 'https://github.com'"。
+TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+AUTH_HEADER=""
+if [ -n "$TOKEN" ]; then
+  AUTH_HEADER="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+  git -C "$WORK" config --local "http.https://github.com/.extraheader" \
+    "AUTHORIZATION: basic $AUTH_HEADER"
+fi
+sanitize_err() {
+  sed 's#https://[^@]*@#https://***@#g' "$1" \
+    | { [ -n "$AUTH_HEADER" ] && sed "s#$AUTH_HEADER#***#g" || cat; } \
+    | tail -2 | tr '\n' ' '
+}
+
 git -C "$WORK" remote add origin "$(git -C "$GITHUB_WORKSPACE" remote get-url origin)"
 
 # 每次都从远端最新 gh-pages 起点落盘，避免并发构建互相覆盖
 for i in 1 2 3 4 5; do
-  git -C "$WORK" fetch -q origin gh-pages 2>"$WORK/fetch.err" || {
-    echo "::warning::fetch gh-pages 第 $i 次失败: $(sed 's#https://[^@]*@#https://***@#g' "$WORK/fetch.err" | tail -2 | tr '\n' ' ')"
+  git -C "$WORK" fetch -q origin gh-pages 2>"$ERR_DIR/fetch.err" || {
+    echo "::warning::fetch gh-pages 第 $i 次失败: $(sanitize_err "$ERR_DIR/fetch.err")"
     continue
   }
   git -C "$WORK" checkout -q -B gh-pages origin/gh-pages
@@ -49,11 +67,11 @@ PY
   git -C "$WORK" -c user.name="github-actions[bot]" \
     -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
     commit -q -m "chore(apk-feed): ${DEVICE} @ ${SOURCE_REF:-unknown}"
-  if git -C "$WORK" push -q origin HEAD:refs/heads/gh-pages 2>"$WORK/push.err"; then
+  if git -C "$WORK" push -q origin HEAD:refs/heads/gh-pages 2>"$ERR_DIR/push.err"; then
     echo "APK feed 已发布: https://kikoch.github.io/Openwrt-Actions/packages/${DEVICE}/packages.adb"
     exit 0
   fi
-  echo "::warning::push 第 $i 次失败，重试: $(sed 's#https://[^@]*@#https://***@#g' "$WORK/push.err" | tail -2 | tr '\n' ' ')"
+  echo "::warning::push 第 $i 次失败，重试: $(sanitize_err "$ERR_DIR/push.err")"
 done
 
 echo "::error::APK feed 推送失败（5 次重试）" >&2

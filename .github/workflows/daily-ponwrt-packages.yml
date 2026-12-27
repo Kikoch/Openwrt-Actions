@@ -233,6 +233,7 @@ jobs:
       if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         DEVICE: ${{ env.DEVICE }}
         FEED_OUT: ${{ runner.temp }}/ponwrt-daily-feed
         BASE_REF: ${{ env.BASE_REF }}
