@@ -6,8 +6,8 @@
 #   diy-part2.sh 里的校验只看 .config, 属于"编译前"检查。
 #   但 make defconfig 会在展开时收敛符号 —— 例如同时写多个
 #   CONFIG_TARGET_*_DEVICE_*=y 时只保留最后一个, .config 看着没问题,
-#   产物里根本没有目标 profile 的镜像 (TR3000 那次刷机报
-#   "Device cudy,tr3000-v1 not supported by this image"就是这么来的)。
+#   产物里根本没有目标 profile 的镜像 (刷机时报
+#   "Device ... not supported by this image" 就是这么来的)。
 #   只有编译产物能证明最终固件真的对得上目标设备。
 #
 # 校验项:

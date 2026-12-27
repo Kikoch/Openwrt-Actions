@@ -44,7 +44,7 @@ name: Build PonWrt XG-040G-MD
 
 on:
   # 必须带 types: 裸 repository_dispatch 会被任意 event_type 命中,
-  # 而 TR3000 那条线也这么写 -> 一次 dispatch 会同时把两条线拉起来。
+  # 同仓库其它线若也这么写 -> 一次 dispatch 会同时把多条线拉起来。
   repository_dispatch:
     types: [build-ponwrt]
   workflow_dispatch:
@@ -100,10 +100,9 @@ on:
       - "configs/ponwrt/ponwrt-feeds.conf"
       - "configs/ponwrt/ponwrt-required-packages.txt"
       # 用本线专属入口, 不要写共用的 scripts/verify-firmware.sh:
-      # paths 是 OR 语义, 共用文件会让改一次校验把 TR3000 线也拉起来
-      # (它单次 3.5 小时)。
+      # paths 是 OR 语义, 共用文件会让改一次校验把其它线也一起拉起来。
       - "scripts/verify-ponwrt.sh"
-      # 补丁本身改动必须触发本线; 只影响 PonWrt (不会拉起 TR3000)
+      # 补丁本身改动必须触发本线; 只影响 PonWrt (不会拉起其它线)
       - "patches/airoha-kernel/**"
       - "patches/airoha-xpon/**"
       - "scripts/apply-pon-driver-patches.sh"
@@ -111,7 +110,7 @@ on:
       # 回写，不再放进 push.paths，否则一次上游更新会触发「push + dispatch」两次构建。
       # 手动改 pin 后请直接 Run workflow。
       # 注入逻辑仍在本文件里, 改它也要真编一次。
-      # 本文件是本线专属, TR3000 的 paths 不含它, 不会误拉起那条 3.5h 线。
+      # 本文件是本线专属, 其它线的 paths 不含它, 不会误拉起。
       - ".github/workflows/build-ponwrt-xg040g.yml"
 
 env:
@@ -244,7 +243,7 @@ jobs:
       # $(TOPDIR)/.ccache = /workdir/openwrt/.ccache。
       # 这是跨构建复用 C 编译结果的唯一手段 —— 只缓存 dl/ 的话, 工具链和几百个包
       # 每次都要从零编, 3.5 小时里绝大部分就耗在这。首次要多编一个 tools/ccache 4.13.3。
-      # 注意 GitHub 缓存总配额 10 GB/仓库, 要和 dl/ (以及 TR3000 那条线) 一起算账。
+      # 注意 GitHub 缓存总配额 10 GB/仓库, 要和 dl/ 以及其它线的缓存一起算账。
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/.ccache
