@@ -244,7 +244,11 @@ jobs:
         CCACHE_COMPILERCHECK: content
       run: |
         cd openwrt
-        make download -j8
+        for i in 1 2 3; do
+          if make download -j8; then break; fi
+          echo "::warning::make download 第 $i 次失败，重试"
+          [ "$i" -eq 3 ] && exit 1
+        done
         JOBS=$(( $(nproc) + 1 ))
         make -j"$JOBS"
         ls -l bin/packages/*/*/*.apk | head -20
@@ -259,6 +263,7 @@ jobs:
       run: bash "$GITHUB_WORKSPACE/scripts/build-apk-feed.sh"
 
     - name: Publish APK feed
+      id: publish
       if: steps.base.outputs.skip != 'true'
       shell: bash
       env:
@@ -266,3 +271,17 @@ jobs:
         FEED_OUT: ${{ runner.temp }}/zwrt-daily-feed
         SOURCE_REF: ${{ env.UPSTREAM_REF }}
       run: bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
+
+    # 仅 auto-track 派发（带具体 upstream SHA）时推进基线；
+    # 每日 04:10 定时跑不推进，避免抢在 03:00 追新之前动基线。
+    - name: Advance ZWRT baseline (dispatch-only, feed published)
+      if: >-
+        github.event_name == 'workflow_dispatch' &&
+        steps.base.outputs.skip != 'true' &&
+        steps.publish.outcome == 'success' &&
+        github.event.inputs.upstream_ref != '' &&
+        github.event.inputs.upstream_ref != 'next'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/advance-zwrt-baseline.sh" "${{ env.UPSTREAM_REF }}"

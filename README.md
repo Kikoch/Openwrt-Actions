@@ -36,7 +36,7 @@
 | 05:30 | `30 21 * * *` | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 上游探测（独立线） |
 
 两条追新流同窗口错峰 5 分钟，避免同时 push `main` 更新各自基线文件；两条日更流同样错峰 5 分钟，避免 `gh-pages` 推送竞争。
-追新成功后才推进 `refs/zwrt-next.last-built-ref` / `refs/ponwrt.last-built-ref`，派发失败不推进。
+ZWRT 基线 `refs/zwrt-next.last-built-ref` 由**构建/日更完整发布成功后**回写（`scripts/advance-zwrt-baseline.sh`），派发失败或编译失败都不推进，次日自动重试；PonWrt 基线同理。
 
 > 关键边界：APK 不能升级 kernel 本体，也不能安装跨 vermagic 的 `kmod-*`。`fwupdate` / `luci-app-fwupdate`
 > 是 `fxfall/ZWRT` 自研包，原生 OpenWrt 无等价物（原生 `owut`/attendedsysupgrade 需要自建 sysupgrade server）。
@@ -158,7 +158,7 @@
   因此跨版本固件与 APK feed 始终同签名，可直接 `apk update && apk add/upgrade <包名>`，
   不需要 `--allow-untrusted`。内核模块与固件 vermagic 强绑定，不通过此源分发。
 - 通用 OpenWrt/ImmortalWrt SNAPSHOT `distfeeds.list` 在新固件中默认禁用（ABI 不兼容）。
-- **专属 kmod 源（`all_kmods=yes`，可选）**：手动 Run workflow 时选择 `all_kmods=yes`，
+- **专属 kmod 源（`all_kmods=yes`，按设备 registry 管控）**：新建 `refs/kmods/<device>.enabled` 即为该设备开启；自动追新会读取该开关传 `-f all_kmods=yes`，保证新固件与 kmod 源始终同 `vermagic`。也可手动 Run workflow 临时选择 `all_kmods=yes`，
   等价于追加 `CONFIG_ALL_KMODS=y`，把全部可编译 `kmod-*` 编成独立 APK（固件仍只内置
   `extra.config` 中显式 `=y` 的开机必需模块，保持 Lite 体积），并以同一 `APK_SIGNING_KEY`
   签名发布到 `https://kikoch.github.io/Openwrt-Actions/kmod/<device>/packages.adb`。
@@ -183,7 +183,7 @@
 │   ├── build-zwrt-g7615v2.yml             # 线 3: ZWRT ZXHN G7615V2 (ZX279133)
 │   ├── build-zwrt-f7005mv3.yml            # 线 4: ZWRT ZXHN F7005MV3（机型） (ZX279133, 包集合同线 3 但无 Wi-Fi)
 │   ├── build-zwrt-g7615av5.yml            # 线 5: ZWRT ZXHN G7615AV5 (ZX279133, 原生 mt76 / FTTR)
-│   ├── auto-track-zwrt-upstream.yml        # ZWRT next 上游看门狗 (内核/组件分流, 先派发后推进基线)
+│   ├── auto-track-zwrt-upstream.yml        # ZWRT next 上游看门狗 (内核/组件分流, 基线由构建线成功后回写)
 │   ├── daily-zwrt-packages.yml             # ZWRT 三设备按天组件 APK 日更 (底座 = base/<device>.json)
 │   ├── daily-ponwrt-packages.yml           # PonWrt XG-040G-MD 按天组件 APK 日更
 │   └── _zwrt-build.yml                    # 线 3/4/5 共用构建骨架 (workflow_call, 不进任何 paths)
@@ -219,7 +219,8 @@
 │   └── apk/                                # public-key.pem（与 Secret APK_SIGNING_KEY 配对）
 ├── refs/
 │   ├── ponwrt.last-built-ref              # PonWrt pin 唯一真相源 (看门狗派发成功后回写)
-│   ├── zwrt-next.last-built-ref           # ZWRT next 权威基线 (三设备共用, 派发成功后回写)
+│   ├── zwrt-next.last-built-ref           # ZWRT next 权威基线 (三设备共用, 发布成功后回写)
+│   ├── kmods/                              # <device>.enabled 存在即为该设备开启 all_kmods 专属 kmod 源
 │   └── cudy-tr3000.last-built-ref         # 已编译的上游版本 (自动回写)
 ├── README.md
 └── LICENSE
@@ -244,7 +245,7 @@
 1. 改对应的 `.config` 并 push 到 main → 自动触发（或在 Actions 页手动 Run workflow）
 2. 编译约 1.5~2.5 小时（命中 `dl/` 缓存会更快）
 3. 产物校验通过后，在 run 页底部 **Artifacts** 下载固件目录
-4. ZWRT 三线 + PonWrt 校验通过后默认自动发布 Release（ZWRT 含 fwupdate `.bin`），同步更新 `gh-pages` 的用户态 APK 源与 `base/<device>.json`；`release: no` 可只出 artifact。需要全部内核模块时，手动 Run ZWRT workflow 选 `all_kmods=yes` 额外发布同签名 kmod 源（**不进自动追新**）
+4. ZWRT 三线 + PonWrt 校验通过后默认自动发布 Release（ZWRT 含 fwupdate `.bin`），同步更新 `gh-pages` 的用户态 APK 源与 `base/<device>.json`；`release: no` 可只出 artifact。需要全部内核模块时新建 `refs/kmods/<device>.enabled`，自动追新会按设备跟随 `all_kmods=yes` 发布同签名 kmod 源
 5. 日常组件升级：设备执行 `apk update && apk upgrade`；仅当上游内核/平台变更时才会出现新基础固件，此时 ZWRT 三设备用 `fwupdate upgrade`，XG-040G-MD 用 sysupgrade
 
 ## 已知偏差与待统一项

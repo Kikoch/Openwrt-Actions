@@ -149,20 +149,30 @@ jobs:
         fi
         awk '!/^[[:space:]]*#/ && NF {print "  " $0}' openwrt/feeds.conf.default | head -20
     - name: Update and install feeds
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: |
         cd openwrt
-        # --- feeds pin 纠偏（issue #53 验证绕路，da1043e 仍需）---
-        # ZWRT feeds.conf.default 把 luci 钉到 960e733，但该 commit 在
-        # fxfall/luci 上不存在（GitHub API "No commit found"，主仓 pin 了未同步推），
-        # feeds update 阶段 https fetch 报 "upload-pack: not our ref" 退出 1。
-        # d1117ac = cf4a63fcd8 钉的 luci（已验证可编），且现仍是 fxfall/luci master HEAD。
-        # 我们需要的 luci-app-zte-mtwifi / luci-app-prism 在 ZWRT 主仓 package/zte/，不在此 feed。
-        if grep -q '^src-git luci https://github.com/fxfall/luci.git^960e733' feeds.conf.default; then
-          sed -i 's#fxfall/luci\.git\^960e733f62e13134ecd935bd73a9f36a48be453f#fxfall/luci.git^d1117ac42607d66920a595b5ff27241029449877#' feeds.conf.default
-          echo "feeds pin 纠偏: luci 960e733(上游失效) -> d1117ac(fxfall/luci master HEAD)"
-        else
-          echo "feeds pin 纠偏: SKIP (luci 行已非 960e733，可能上游已修，按原样继续)"
-        fi
+        # --- feeds pin 通用校验（早失败）---
+        # 上游 feeds.conf.default 用 ^<sha> 钉死各 feed；若上游推了未同步的 commit，
+        # ./scripts/feeds update -a 会在几十分钟后报 "upload-pack: not our ref"。
+        # 这里按文件实际内容逐个校验 commit 可达性，不再写死历史坏 SHA。
+        grep -E '^src-git[[:space:]]+' feeds.conf.default \
+          | sed -nE 's#^src-git[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+)\^([0-9a-f]{7,40})[[:space:]]*$#\1\t\2\t\3#p' \
+          > /tmp/feed-pins.txt
+        while IFS=$'\t' read -r name url sha; do
+          [ -z "${name:-}" ] && continue
+          repo="$(printf '%s' "$url" | sed -E 's#^https?://github\.com/([^/]+/[^/]+?)(\.git)?$#\1#')"
+          if [ "$repo" = "$url" ]; then
+            echo "  - feeds pin 校验跳过（非 GitHub URL）: $name $url^$sha"
+            continue
+          fi
+          if ! gh api "repos/${repo}/commits/${sha}" >/dev/null 2>&1; then
+            echo "::error::feeds pin 失效: $name -> ${repo}@${sha}（上游提交了不存在的 commit）" >&2
+            exit 1
+          fi
+          echo "  ✓ feeds pin $name @ ${sha:0:10}"
+        done < /tmp/feed-pins.txt
         awk '!/^[[:space:]]*#/ && NF {print "  " $0}' feeds.conf.default | head
         ./scripts/feeds update -a
         ./scripts/feeds install -a
@@ -279,7 +289,7 @@ jobs:
         fi
         # 带 Wi-Fi 就必须带 AP 本体。这条断言是 Run #3 失败的直接补丁:
         # 没有它, wpad 掉了要等 53 分钟编译完才在产物层发现。
-        if [ "${WIFI:-mtwifi}" != "none" ]; then
+        if [ "${WIFI:-mt76}" != "none" ]; then
           assert_y PACKAGE_wpad-openssl                     "wpad-openssl 未开 —— 驱动装上也开不出热点"
           assert_y PACKAGE_kmod-mt7915e                     "mt76 无线驱动必须 =y —— ALL_KMODS 不能把开机必需驱动踢出镜像"
         fi
@@ -316,7 +326,11 @@ jobs:
       id: package
       run: |
         cd openwrt
-        make download -j8
+        for i in 1 2 3; do
+          if make download -j8; then break; fi
+          echo "::warning::make download 第 $i 次失败，重试"
+          [ "$i" -eq 3 ] && exit 1
+        done
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
     - name: Compile the firmware
@@ -438,17 +452,17 @@ jobs:
         export KMOD_FEED_OUT="$RUNNER_TEMP/zwrt-kmod-feed"
         echo "KMOD_FEED_OUT=$KMOD_FEED_OUT" >> "$GITHUB_ENV"
         bash "$GITHUB_WORKSPACE/scripts/build-kmod-feed.sh"
-    - name: Publish kmod feed to GitHub Pages
-      id: kmod_feed_publish
-      shell: bash
-      if: steps.kmod_feed.outcome == 'success' && !cancelled()
-      run: |
-        set -euo pipefail
-        bash "$GITHUB_WORKSPACE/scripts/publish-kmod-feed.sh"
     - name: Organize files
       id: organize
       if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
       run: |
+        # 顺序契约：Build kmod APK feed 必须先于本步骤把 kmod-*.apk 复制到
+        # $RUNNER_TEMP/zwrt-kmod-feed/<device>/，否则 rm -rf packages 会删空 kmod 源。
+        if [ "${{ inputs.all_kmods }}" = "yes" ] && \
+           [ ! -f "$RUNNER_TEMP/zwrt-kmod-feed/${{ inputs.device }}/packages.adb" ]; then
+          echo "::error::all_kmods=yes 但 kmod feed 尚未产出，禁止清理 packages 目录" >&2
+          exit 1
+        fi
         cd openwrt/bin/targets/*/*
         rm -rf packages
         # GitHub Release 附件名大小写不敏感：OpenWrt 的 sha256sums 与
@@ -481,14 +495,8 @@ jobs:
       if: steps.apk_feed.outcome == 'success' && !cancelled()
       shell: bash
       run: bash "$GITHUB_WORKSPACE/scripts/write-base-manifest.sh"
-    - name: Publish APK feed to GitHub Pages
-      id: apk_feed_publish
-      shell: bash
-      if: steps.apk_feed.outcome == 'success' && !cancelled()
-      run: |
-        set -euo pipefail
-        bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
     - name: Create release
+      id: create_release
       if: inputs.release != 'no' && inputs.skip_verify != 'yes' && steps.prepare_release.outcome == 'success' && !cancelled()
       uses: softprops/action-gh-release@v2
       with:
@@ -539,15 +547,50 @@ jobs:
           确认硬件正常后再 `sysupgrade` 写闪存。
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    - name: Delete old workflow runs
+    - name: Publish APK feed to GitHub Pages
+      id: apk_feed_publish
+      shell: bash
+      if: (inputs.release == 'no' || steps.create_release.outcome == 'success') && steps.apk_feed.outcome == 'success' && !cancelled()
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
+    - name: Publish kmod feed to GitHub Pages
+      id: kmod_feed_publish
+      shell: bash
+      if: (inputs.release == 'no' || steps.create_release.outcome == 'success') && steps.kmod_feed.outcome == 'success' && !cancelled()
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_WORKSPACE/scripts/publish-kmod-feed.sh"
+    - name: Rollback release if feed publish failed
+      if: always() && !cancelled() && steps.create_release.outcome == 'success' && (steps.apk_feed_publish.outcome == 'failure' || steps.kmod_feed_publish.outcome == 'failure')
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::error::APK/kmod feed 发布失败，回滚本次 Release ${RELEASE_TAG} 以保持固件与底座兼容"
+        gh release delete "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" -y --cleanup-tag || true
+    - name: Advance ZWRT baseline (published builds only)
+      if: >-
+        inputs.source_ref != '' && steps.compile.outcome == 'success' &&
+        steps.verify.outcome == 'success' && steps.create_release.outcome == 'success' &&
+        steps.apk_feed_publish.outcome == 'success' &&
+        (inputs.all_kmods != 'yes' || steps.kmod_feed_publish.outcome == 'success') &&
+        !cancelled()
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/advance-zwrt-baseline.sh" "${{ env.SOURCE_REF }}"
+    - name: Delete old workflow runs (V2 only)
+      if: inputs.device == 'g7615v2' && !cancelled()
       uses: Mattraks/delete-workflow-runs@v2
       with:
         token: ${{ github.token }}
         repository: ${{ github.repository }}
-        retain_days: 7
-        keep_minimum_runs: 3
+        retain_days: 14
+        keep_minimum_runs: 10
     - name: Prune old Releases (per device)
-      if: inputs.release != 'no' && !cancelled()
+      if: inputs.release != 'no' && steps.create_release.outcome == 'success' && steps.apk_feed_publish.outcome == 'success' && !cancelled()
       env:
         GH_TOKEN: ${{ github.token }}
         DEVICE: ${{ inputs.device }}

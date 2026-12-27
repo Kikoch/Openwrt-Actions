@@ -1,8 +1,8 @@
 # g7615av5 编译线 wrapper（2026-12-19 抽取公共骨架后）。
 # 触发条件、dispatch 输入、pin 保留在本文件；构建逻辑在 _zwrt-build.yml。
 # 2026-12-24: repo_ref 更新至 b1888ecfe4 (含 luci-app-zte-oc, 与本地基线一致)
-# 注意：改 _zwrt-build.yml 不会自动触发构建（不在任何 push.paths 里），
-# 需手动 dispatch 一次验证。
+# 注意：改 _zwrt-build.yml 由 V2 线的 push.paths 触发验证构建，
+# 本线不重复触发，避免三路 3h 编译浪费算力。
 name: Build ZWRT G7615AV5
 'on':
   repository_dispatch:

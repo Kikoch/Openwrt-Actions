@@ -4,8 +4,8 @@
 # kmod-npu-tun 从 PROVIDES 改为依赖 kmod-tun 的 metapackage 语义变化。
 # 2026-12-24 同步实机方案：pin -> b1888ecfe4（含 OC），弃 prplmesh 改 zmesh，
 # 去 design 主题，并纳入 ZTE IPTV 套件。
-# 注意：改 _zwrt-build.yml 不会自动触发构建（不在任何 push.paths 里），
-# 需手动 dispatch 一次验证。
+# 注意：_zwrt-build.yml 只在本线（V2）的 push.paths 里，改共用骨架会触发
+# 本线验证构建；另两条线不重复触发，避免三路 3h 编译浪费算力。
 name: Build ZWRT G7615V2
 'on':
   repository_dispatch:
@@ -54,6 +54,7 @@ name: Build ZWRT G7615V2
     - configs/zwrt-g7615v2/zwrt-g7615v2-required-packages.txt
     - scripts/verify-zwrt-g7615v2.sh
     - .github/workflows/build-zwrt-g7615v2.yml
+    - .github/workflows/_zwrt-build.yml
 permissions:
   contents: write
   actions: write

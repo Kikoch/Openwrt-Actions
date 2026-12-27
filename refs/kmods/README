@@ -1,0 +1,2 @@
+# 加入 refs/kmods/<device>.enabled 即为该设备开启 all_kmods 专属 kmod 源
+# auto-track 会自动按此开关传 -f all_kmods=yes/no，保证新固件与 kmod 源同 vermagic

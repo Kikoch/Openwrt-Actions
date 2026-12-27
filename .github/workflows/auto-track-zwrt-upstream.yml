@@ -7,11 +7,12 @@
 #   2. 用 scripts/check-kernel-delta.sh 判定 BASE..HEAD 是否命中内核/平台路径
 #      - KERNEL_CHANGED=yes -> 派发三条设备基础固件构建（内核/驱动随固件整包升级）
 #      - KERNEL_CHANGED=no  -> 不编固件，派发 daily-zwrt-packages.yml 输出新组件 APK
-#   3. **派发成功之后**才推进 refs/zwrt-next.last-built-ref；派发失败不推进，
-#      下一轮仍能重试，避免静默丢构建。
+#   3. 基线 refs/zwrt-next.last-built-ref 由**构建线完整发布成功后**回写
+#      （scripts/advance-zwrt-baseline.sh）；派发失败或编译失败都不推进，
+#      下一轮自动重试，避免静默丢构建。
 #
-# 策略：all_kmods 不进自动追新，只在手动 Run workflow 时按设备开启（registry 管控），
-# 防止自动追新产出新 vermagic 固件却不更新专属 kmod 源。
+# 策略：all_kmods 由 refs/kmods/<device>.enabled 按设备开关控制，自动追新跟随该开关，
+# 保证新固件与专属 kmod 源始终同 vermagic；不开启的设备仍为 Lite 固件。
 #
 # cron 是 UTC。19:00 UTC = 北京时间次日 03:00；
 # PonWrt 追新在 19:05 UTC (03:05)，两条同窗口错峰 5 分钟，避免同时 push main。
@@ -91,43 +92,35 @@ jobs:
           dispatch() {
             WF="$1"; shift
             if gh workflow run "$WF" --ref main "$@"; then
-              echo "OK: dispatched $WF"
+              echo "OK: dispatched $WF ($*)"
             else
               echo "::error::派发失败: $WF"
               FAILED=$((FAILED + 1))
             fi
           }
+          # 按设备读取 all_kmods registry：文件存在即开启专属 kmod 源，
+          # 自动追新必须跟随，否则新 vermagic 固件会让设备已固化的 kmod 源失效。
+          kmods_flag() {
+            if [ -f "refs/kmods/${1}.enabled" ]; then echo yes; else echo no; fi
+          }
           if [ "$KERNEL_CHANGED" = "yes" ]; then
             echo "=== 内核/平台变更 -> 整包基础固件三路派发 ==="
-            # 不传 all_kmods：默认 no，专属 kmod 源仅手动按设备开启
+            for d in g7615v2 g7615av5 f7005mv3; do
+              echo "  $d: all_kmods=$(kmods_flag "$d")"
+            done
             dispatch build-zwrt-g7615v2.yml \
-              -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=yes
+              -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=yes \
+              -f all_kmods="$(kmods_flag g7615v2)"
             dispatch build-zwrt-f7005mv3.yml \
-              -f source_ref="$HEAD_SHA" -f skip_verify=no -f release=yes
+              -f source_ref="$HEAD_SHA" -f skip_verify=no -f release=yes \
+              -f all_kmods="$(kmods_flag f7005mv3)"
             dispatch build-zwrt-g7615av5.yml \
-              -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=yes
+              -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=yes \
+              -f all_kmods="$(kmods_flag g7615av5)"
           else
             echo "=== 仅用户态变更 -> 派发组件 APK 日更（不编固件） ==="
             dispatch daily-zwrt-packages.yml -f upstream_ref="$HEAD_SHA"
           fi
           echo "dispatch failures=$FAILED"
           [ "$FAILED" -eq 0 ] || exit 1
-
-      - name: Advance baseline (only after dispatch succeeded)
-        if: steps.check.outputs.changed == 'true' && steps.dispatch.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "${{ steps.check.outputs.head }}" > refs/zwrt-next.last-built-ref
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add refs/zwrt-next.last-built-ref
-          if git diff --cached --quiet; then
-            echo "Baseline already current."
-          else
-            git commit -m "chore: advance ZWRT next baseline to ${{ steps.check.outputs.head }} [skip ci]"
-            if ! git push origin HEAD:main; then
-              git pull --rebase --autostash origin main
-              git push origin HEAD:main
-            fi
-          fi
+          echo "基线将由各构建/日更线在发布成功后推进，本步骤不写基线。"
