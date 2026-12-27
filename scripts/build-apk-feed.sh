@@ -3,9 +3,12 @@
 #
 # 只扫描 openwrt/bin/packages/*/*.apk（用户态 feeds），不扫
 # bin/targets/*/packages（kmod 内核模块目录）；再按 adb 索引依赖关系做二次过滤，
-# 剔除任何依赖 kmod-* / kernel 的包以及 base-files/libc/libgcc/kernel 核心包。
+# 剔除任何依赖 kmod-* / kernel 的包、核心包，以及受保护基础库（libopenssl /
+# libustream 等）本身或其版本/soname 与设备底座不兼容的包。
+# 兼容性规则见 scripts/apk-compat.py（单一真相源）。
 #
-# 依赖环境变量：TOPDIR（默认 /workdir/openwrt）, DEVICE, FEED_OUT
+# 依赖环境变量：TOPDIR（默认 /workdir/openwrt）, DEVICE, FEED_OUT,
+#   BASE_MANIFEST（可选：gh-pages:base/<device>.json 本地路径，日更链路传入）
 set -euo pipefail
 
 TOPDIR="${TOPDIR:-/workdir/openwrt}"
@@ -14,6 +17,7 @@ FEED_OUT="${FEED_OUT:?FEED_OUT 必填}"
 APK="${TOPDIR}/staging_dir/host/bin/apk"
 SIGN_KEY="${TOPDIR}/private-key.pem"
 PUB_KEY="${TOPDIR}/public-key.pem"
+COMPAT="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}/scripts/apk-compat.py"
 
 [ -x "$APK" ] || { echo "::error::找不到 host apk: $APK" >&2; exit 1; }
 [ -s "$SIGN_KEY" ] || { echo "::error::找不到 APK 签名私钥: $SIGN_KEY" >&2; exit 1; }
@@ -36,32 +40,28 @@ COUNT_ALL=$(find "$DEST" -maxdepth 1 -type f -name '*.apk' | wc -l)
 
 "$APK" adbdump --format json "$DEST/packages.adb" > "${FEED_OUT}/index.raw.json"
 
-# 3. 剔除核心包 + 任何带 kmod/kernel 依赖的包
-python3 - "${FEED_OUT}/index.raw.json" "$DEST" "${FEED_OUT}/excluded.txt" <<'PY'
-import json, os, re, sys
+# 3. 剔除核心包、kmod/kernel 依赖、受保护基础库及其不兼容依赖
+python3 - "${FEED_OUT}/index.raw.json" "$DEST" "${FEED_OUT}/excluded.txt" \
+  "${BASE_MANIFEST:-}" "$COMPAT" <<'PY'
+import importlib.util, json, os, sys
 
-idx_path, dest, out_path = sys.argv[1:4]
+idx_path, dest, out_path, manifest_path, compat_path = sys.argv[1:6]
+spec = importlib.util.spec_from_file_location("apk_compat", compat_path)
+compat = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(compat)
+
 data = json.load(open(idx_path))
 pkgs = data.get("packages", data) if isinstance(data, dict) else data
-
-CORE = {"base-files", "libc", "libgcc", "kernel", "libgcc-s1"}
-KDEP = re.compile(r"(^|[, ])(kmod-|kernel($|[=<>~]))")
+base_libs, base_provides = compat.load_core_libs(manifest_path)
 
 excluded = []
 keep = []
 for p in pkgs:
-    name = p["name"]
-    deps = p.get("depends") or []
-    if isinstance(deps, str):
-        deps = [d.strip() for d in deps.split(",") if d.strip()]
-    if name in CORE or name.startswith("kmod-") or name.startswith("kernel"):
-        excluded.append((name, "core/kernel"))
+    ok, why = compat.classify_package(p, base_libs, base_provides)
+    if not ok:
+        excluded.append((p["name"], why))
         continue
-    bad = [d for d in deps if KDEP.search(d)]
-    if bad:
-        excluded.append((name, "depends:" + ",".join(bad)))
-        continue
-    keep.append(f"{name}-{p['version']}.apk")
+    keep.append(f"{p['name']}-{p['version']}.apk")
 
 with open(out_path, "w") as f:
     for name, why in excluded:
@@ -77,7 +77,8 @@ for fn in os.listdir(dest):
     if fn.endswith(".apk") and fn not in allowed:
         os.unlink(os.path.join(dest, fn))
 
-print(f"索引 {len(pkgs)} 包 -> 保留 {len(keep)} 个纯用户态 APK，剔除 {len(excluded)} 个")
+print(f"索引 {len(pkgs)} 包 -> 保留 {len(keep)} 个兼容用户态 APK，剔除 {len(excluded)} 个"
+      f"（底座核心库校验: {'启用' if base_libs else '无 manifest，仅按版本约束过滤'}）")
 PY
 
 # 4. 用固定签名私钥重建最终 packages.adb
@@ -86,21 +87,23 @@ PY
     --sign "$SIGN_KEY" \
     --output packages.adb ./*.apk )
 
-# 5. 复核：索引非空、无 kmod/kernel 依赖
+# 5. 复核：索引非空、无 kmod/kernel 依赖、无受保护基础库或不兼容依赖
 "$APK" adbdump --format json "$DEST/packages.adb" > "${FEED_OUT}/index.final.json"
-python3 - "${FEED_OUT}/index.final.json" <<'PY'
-import json, re, sys
-data = json.load(open(sys.argv[1]))
+python3 - "${FEED_OUT}/index.final.json" "${BASE_MANIFEST:-}" "$COMPAT" <<'PY'
+import importlib.util, json, sys
+final_path, manifest_path, compat_path = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("apk_compat", compat_path)
+compat = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(compat)
+
+data = json.load(open(final_path))
 pkgs = data.get("packages", data) if isinstance(data, dict) else data
 assert pkgs, "最终 APK 索引为空"
-kdep = re.compile(r"(^|[, ])(kmod-|kernel($|[=<>~]))")
+base_libs, base_provides = compat.load_core_libs(manifest_path)
 for p in pkgs:
-    deps = p.get("depends") or []
-    if isinstance(deps, str):
-        deps = [d.strip() for d in deps.split(",") if d.strip()]
-    assert not p["name"].startswith("kmod-"), f"kmod 混入: {p['name']}"
-    assert not any(kdep.search(d) for d in deps), f"内核依赖混入: {p['name']} -> {deps}"
-print(f"最终索引校验通过: {len(pkgs)} 个纯用户态 APK")
+    ok, why = compat.classify_package(p, base_libs, base_provides)
+    assert ok, f"兼容性复核失败: {p['name']} -> {why}"
+print(f"最终索引校验通过: {len(pkgs)} 个兼容用户态 APK")
 PY
 
 cp "$PUB_KEY" "${FEED_OUT}/public-key.pem"

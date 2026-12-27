@@ -40,19 +40,34 @@ if [ -n "$LIBC_APK" ]; then
   LIBC_VERSION="$(basename "$LIBC_APK" | sed -E 's/^libc-(.*)\.apk$/\1/')"
 fi
 
-python3 - "$OUT_DIR/${DEVICE}.json" "$DEVICE" "$SOURCE_REF" "$REVISION" "$KERNEL_RELEASE" "$LIBC_VERSION" <<'PY'
-import json, sys
-path, device, ref, rev, krel, libc = sys.argv[1:7]
+# 核心库清单（libustream / libopenssl / libc / libubox 等）由 build-apk-feed.sh
+# 产出的 index.raw.json 提取；日更 APK 据此校验 soname 与版本约束是否与底座一致。
+COMPAT="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}/scripts/apk-compat.py"
+RAW_INDEX="${FEED_OUT}/index.raw.json"
+
+python3 - "$OUT_DIR/${DEVICE}.json" "$DEVICE" "$SOURCE_REF" "$REVISION" "$KERNEL_RELEASE" "$LIBC_VERSION" \
+  "$RAW_INDEX" "$COMPAT" <<'PY'
+import importlib.util, json, os, sys
+path, device, ref, rev, krel, libc, raw_index, compat_path = sys.argv[1:9]
+spec = importlib.util.spec_from_file_location("apk_compat", compat_path)
+compat = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(compat)
+
+core_libs = compat.extract_core_libs(raw_index) if os.path.isfile(raw_index) else {}
+if not core_libs:
+    print(f"::warning::未从 {raw_index} 提取到核心库清单，日更兼容性校验将退化", file=sys.stderr)
+
 data = {
     "device": device,
     "base_ref": ref,
     "revision": rev,
     "kernel_release": krel,
     "libc_version": libc,
+    "core_libs": core_libs,
     "apk_feed": f"https://kikoch.github.io/Openwrt-Actions/packages/{device}/packages.adb",
 }
 with open(path, "w") as f:
     json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
     f.write("\n")
-print(json.dumps(data, ensure_ascii=False, sort_keys=True))
+print(f"底座清单: {device} ref={ref} kernel={krel} libc={libc} core_libs={len(core_libs)}")
 PY

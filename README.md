@@ -15,9 +15,15 @@
 | 基础固件 | 内核 + 开机必需模块 + `fwupdate`（ZWRT）/ `luci-app-package-manager`（PonWrt）+ 稳定 APK 签名公钥 | 上游变更命中 `target/linux/`、`include/version.mk`、`include/kernel*`、`package/kernel/`、`toolchain/`、`rules.mk` 等内核/平台路径 | `fwupdate upgrade` 或 sysupgrade 整包升级（会重启） |
 | 组件 APK | 纯用户态 APK，同签名、过滤所有 `kmod-*`/`kernel` 依赖 | 上游变更只涉及用户态包/feeds；每日 04:10（ZWRT）/ 04:15（PonWrt）北京时间（详见下方统一调度表） | `apk update && apk upgrade`，不重启、不刷机 |
 
-底座记录：`gh-pages:base/<device>.json` 保存每台设备基础固件实际使用的 `base_ref`、`kernel_release`、`libc_version`。
-日更组件 APK 构建 checkout 到该 `base_ref`（保证 kernel/toolchain/libc 与设备一致），再刷新 feeds 并同步上游 `BASE..HEAD` 的用户态 `package/` 变更，
+底座记录：`gh-pages:base/<device>.json` 保存每台设备基础固件实际使用的 `base_ref`、`kernel_release`、`libc_version` 与 `core_libs`
+（`libustream` / `libopenssl` / `libmbedtls` / `libc` / `libubox` 等受保护基础库的基线版本和 `provides` soname）。
+日更组件 APK 构建 checkout 到该 `base_ref`（保证 kernel/toolchain/libc 与设备一致），再同步上游 `feeds.conf.default` 与 `BASE..HEAD` 的用户态 `package/` 变更，
 因此 APK 依赖链始终兼容设备已装内核。内核变更时基础固件先升级并刷新底座，后续日更自动切到新底座。
+
+**依赖库兼容性守门**（`scripts/apk-compat.py`，单一真相源）：受保护基础库本身不进 APK feed（由基础固件提供，不通过 `apk upgrade` 替换）；
+用户态包若对受保护库施加版本约束（`>=` / `=` / `~`）、依赖底座未提供的 `so:*` soname，或依赖底座未装的 TLS 后端等同族库，
+全部剔除并记入 `excluded.txt`。上游升级 `libopenssl` / `libustream` 等基础库时，只有等内核变更触发基础固件升级、底座刷新后，
+依赖新库的用户态包才会进入 feed，避免 `apk upgrade` 把设备底座库换掉导致依赖链断裂。
 
 ### 统一调度时间表（2026-12-27，北京时间）
 
@@ -79,7 +85,7 @@
 - **feeds**: 默认跟随源码自带的 `feeds.conf.default`（等同官方 CI）；`pin_feeds=yes` 才用 `configs/ponwrt/ponwrt-feeds.conf` 钉旧提交。钉旧 feeds 撞过上游组 ID，别「pin 不动只重编」造成混血。
 - **自动编译**: `auto-build-ponwrt.yml` 每日 03:05（北京，与 ZWRT 03:00 同窗口）比对上游 HEAD；内核/平台变则抬 pin 并编基础固件，仅用户态变则派发 `daily-ponwrt-packages.yml` 输出组件 APK；`force=yes` 可无条件构建基础固件。
 - **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`release`（默认 `yes`）
-- **已验证**: XG-PON 光口、2.5G LAN（EN8811H）、PPPoE、低内存更新方案（`openclash_lowmem_update.sh`，每日 03:00 停服更新）
+- **已验证**: XG-PON 光口、2.5G LAN（EN8811H）、PPPoE
 
 ### 2. Build ImmortalWrt Cudy TR3000
 
@@ -89,7 +95,7 @@
   - `cudy_tr3000-256mb-v1` 256MB 内存版
   - `cudy_tr3000-v1-ubootmod` 已刷 OpenWrt U-Boot
 - **内置**: 中文 LuCI、zram-swap、adblock-fast 及依赖、QModem 套件（[FUjr/QModem](https://github.com/FUjr/QModem)，src-link 作 feed）、WireGuard
-- **已移除**: DDNS（luci-app-ddns / ddns-scripts*，2026-10-03）；OpenClash（2026-10-19 起不再编入固件，改走 `openclash_lowmem_update.sh` 独立更新方案，刷机后 `apk add` 单独安装）
+- **已移除**: DDNS（luci-app-ddns / ddns-scripts*，2026-10-03）；OpenClash（2026-10-19 起不再编入固件，需要时自行 `apk add` 安装；低内存更新方案已于 2026-12-27 移除）
 - **额外产物**: QModem 独立 apk（`QModem_apk_*` artifact，随 Release 发布），可在其它机器上 `apk add` 安装，不必重刷固件
 
 ## 产物层校验（本仓库的关键机制）

@@ -18,8 +18,8 @@
 
 ### 1.1 系统配置备份（每次升级都做）
 
-- LuCI → 系统 → 备份/升级 → 生成备份文件；或参考本机低内存更新方案中的 tar 备份（`/etc/config`、`/etc/openclash`、`/root`、crontab 等）
-- **OpenClash/PON 身份注意**：本机光口伪装 ZTE 身份（SN `ZTEGD80A1077`、LOID）存在 `/etc/config/pon`，整备份包含；干净刷机（不保留配置）后恢复配置 tar 即可找回
+- LuCI → 系统 → 备份/升级 → 生成备份文件；手工备份建议包含 `/etc/config`、`/etc/openclash`、`/root`、crontab 等
+- **OpenClash/PON 身份注意**：本机光口伪装 ZTE 身份（SN `<SN>`、LOID）存在 `/etc/config/pon`，整备份包含；干净刷机（不保留配置）后恢复配置 tar 即可找回
 
 ### 1.2 整片闪存备份（仅首次从原厂迁移前，必须做）
 
@@ -56,11 +56,11 @@ sysupgrade -n /tmp/xxx-squashfs-sysupgrade.itb
 前提：设备已刷 [Airoha Web U-Boot 1.1.0](https://loong1996.github.io/ImmortalWrt-Airoha/recovery-guide.html)（Loong Project）。
 
 1. **进恢复页**：先上电，等 1~2 秒再按住 reset，面板灯流水约 15 秒后松手；或串口菜单按 `9`
-2. **连接**：网线插 **LAN 2/3/4 任意一个（LAN 1 无效——2.5G 口走外置 PHY，U-Boot 无其驱动）**，电脑自动获取 IP（应为 `192.168.1.100`），浏览器开 `http://192.168.1.1`
+2. **连接**：网线插 **LAN 2/3/4 任意一个（LAN 1 无效——2.5G 口走外置 PHY，U-Boot 无其驱动）**，电脑自动获取 IP（应为 `192.168.X.x`），浏览器开 `http://192.168.X.1`
 3. 「日常刷机」页选 `*-squashfs-sysupgrade.itb` → 上传写入 → 重启
 4. **写入期间不可断电**；灯流水=工作中，灯灭=正在重启
 
-常见故障排查（灯不流水 / 192.168.1.1 打不开 / MAC 变成 ff:ff:ff:ff:ff:ff 等）见[原指南 5.1 节](https://loong1996.github.io/ImmortalWrt-Airoha/recovery-guide.html)。
+常见故障排查（灯不流水 / `192.168.X.1` 打不开 / MAC 变成全 F 等）见[原指南 5.1 节](https://loong1996.github.io/ImmortalWrt-Airoha/recovery-guide.html)。
 
 ## 5. 首次迁移（原厂 → OpenWrt，需串口一次）
 
@@ -79,7 +79,7 @@ sysupgrade -n /tmp/xxx-squashfs-sysupgrade.itb
 
 - **PON 需要完整驱动链**：`kmod-airoha-en7572`（光前端）+ `kmod-phy-airoha-en8811h`（2.5G LAN1）缺任何一个都会出现"PON 激活失败 / 2.5G 口起不来"（详见本仓库 PonWrt 构建的强校验，已防呆）
 - 刷完 PON 无法注册（`loid-not-found` 循环）：先确认原装光猫已彻底下线，再核对 LOID 认证（部分局端要求 LOID+密码，在 `/etc/config/pon` 的 `line0_omci` 段加 `option loid_password`）
-- 每日自动任务：03:00 `/root/openclash_lowmem_update.sh`（停服更新 Geo/订阅，低内存方案）、04:00 adblock-fast 列表刷新
+- 每日自动任务：04:00 adblock-fast 列表刷新
 
 ## 8. 本仓库产物对应关系
 
@@ -96,7 +96,7 @@ sysupgrade -n /tmp/xxx-squashfs-sysupgrade.itb
 >   先备份分区，再上传 preloader + FIP
 > - 手动刷机：NAND `0x0` 写 `*-firstblock.bin`，或跳过前 `0x800` 字节从 `0x800` 写
 >   `*-preloader.bin`；BL2 要 FIP 时按 `x` 用 XMODEM 传 `*-bl31-u-boot.fip`
-> - 进 U-Boot 后插网线开 `http://192.168.0.1/`（首次启动约 1 分钟）。首次安装选
+> - 进 U-Boot 后插网线开 `http://192.168.X.1/`（首次启动约 1 分钟）。首次安装选
 >   **重建 UBI** → 写 FIP → 恢复板级数据卷（`bosa`/`ri`）→ 传 sysupgrade 镜像 → **启动系统**
 > - 后续升级直接选 **刷写系统**
 >

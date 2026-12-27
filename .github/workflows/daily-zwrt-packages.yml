@@ -255,6 +255,7 @@ jobs:
       env:
         DEVICE: ${{ matrix.device }}
         FEED_OUT: ${{ runner.temp }}/zwrt-daily-feed
+        BASE_MANIFEST: /tmp/base.json
       run: bash "$GITHUB_WORKSPACE/scripts/build-apk-feed.sh"
 
     - name: Publish APK feed
