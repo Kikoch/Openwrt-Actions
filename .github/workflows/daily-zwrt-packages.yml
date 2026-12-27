@@ -14,7 +14,8 @@ name: Daily ZWRT userspace APK feed
 
 on:
   schedule:
-    # 20:10 UTC = 北京时间次日 04:10，避开 auto-track 19:00 UTC 的内核判定
+    # 20:10 UTC = 北京时间次日 04:10；与 daily-ponwrt-packages.yml (20:15 UTC)
+    # 同窗口错峰 5 分钟，且均排在 19:00/19:05 UTC 追新判定之后
     - cron: '10 20 * * *'
   workflow_dispatch:
     inputs:

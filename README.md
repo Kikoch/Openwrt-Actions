@@ -13,11 +13,24 @@
 | 层 | 内容 | 触发 | 设备侧动作 |
 |---|---|---|---|
 | 基础固件 | 内核 + 开机必需模块 + `fwupdate`（ZWRT）/ `luci-app-package-manager`（PonWrt）+ 稳定 APK 签名公钥 | 上游变更命中 `target/linux/`、`include/version.mk`、`include/kernel*`、`package/kernel/`、`toolchain/`、`rules.mk` 等内核/平台路径 | `fwupdate upgrade` 或 sysupgrade 整包升级（会重启） |
-| 组件 APK | 纯用户态 APK，同签名、过滤所有 `kmod-*`/`kernel` 依赖 | 上游变更只涉及用户态包/feeds；每日 04:10（ZWRT）/ 04:15（PonWrt）北京时间 | `apk update && apk upgrade`，不重启、不刷机 |
+| 组件 APK | 纯用户态 APK，同签名、过滤所有 `kmod-*`/`kernel` 依赖 | 上游变更只涉及用户态包/feeds；每日 04:10（ZWRT）/ 04:15（PonWrt）北京时间（详见下方统一调度表） | `apk update && apk upgrade`，不重启、不刷机 |
 
 底座记录：`gh-pages:base/<device>.json` 保存每台设备基础固件实际使用的 `base_ref`、`kernel_release`、`libc_version`。
 日更组件 APK 构建 checkout 到该 `base_ref`（保证 kernel/toolchain/libc 与设备一致），再刷新 feeds 并同步上游 `BASE..HEAD` 的用户态 `package/` 变更，
 因此 APK 依赖链始终兼容设备已装内核。内核变更时基础固件先升级并刷新底座，后续日更自动切到新底座。
+
+### 统一调度时间表（2026-12-27，北京时间）
+
+| 时间 | UTC | 工作流 | 作用 |
+|---|---|---|---|
+| 03:00 | `0 19 * * *` | `auto-track-zwrt-upstream.yml` | ZWRT 追新：内核变则三路派发基础固件，否则派发组件 APK |
+| 03:05 | `5 19 * * *` | `auto-build-ponwrt.yml` | PonWrt 追新：同上分流（XG-040G-MD） |
+| 04:10 | `10 20 * * *` | `daily-zwrt-packages.yml` | ZWRT 三设备日更组件 APK（兜底刷新） |
+| 04:15 | `15 20 * * *` | `daily-ponwrt-packages.yml` | PonWrt 日更组件 APK（兜底刷新） |
+| 05:30 | `30 21 * * *` | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 上游探测（独立线） |
+
+两条追新流同窗口错峰 5 分钟，避免同时 push `main` 更新各自基线文件；两条日更流同样错峰 5 分钟，避免 `gh-pages` 推送竞争。
+追新成功后才推进 `refs/zwrt-next.last-built-ref` / `refs/ponwrt.last-built-ref`，派发失败不推进。
 
 > 关键边界：APK 不能升级 kernel 本体，也不能安装跨 vermagic 的 `kmod-*`。`fwupdate` / `luci-app-fwupdate`
 > 是 `fxfall/ZWRT` 自研包，原生 OpenWrt 无等价物（原生 `owut`/attendedsysupgrade 需要自建 sysupgrade server）。
@@ -64,7 +77,7 @@
   - `patches/airoha-kernel/947-01/02`：AN7581 QDMA SRAM 拥塞剖面（修 lan2/lan3 卡 300–500M，上游 PR #64）
   - 手动 dispatch 用 `mbi_fix=no` / `sram_fix=no` 分别关掉。不再自创补丁；CVE-2026-98432 的本地回移补丁已随内核 6.18.60 删除，不要回加。
 - **feeds**: 默认跟随源码自带的 `feeds.conf.default`（等同官方 CI）；`pin_feeds=yes` 才用 `configs/ponwrt/ponwrt-feeds.conf` 钉旧提交。钉旧 feeds 撞过上游组 ID，别「pin 不动只重编」造成混血。
-- **自动编译**: `auto-build-ponwrt.yml` 每 6 小时比对上游 HEAD；内核/平台变则抬 pin 并编基础固件，仅用户态变则派发 `daily-ponwrt-packages.yml` 输出组件 APK；`force=yes` 可无条件构建基础固件。
+- **自动编译**: `auto-build-ponwrt.yml` 每日 03:05（北京，与 ZWRT 03:00 同窗口）比对上游 HEAD；内核/平台变则抬 pin 并编基础固件，仅用户态变则派发 `daily-ponwrt-packages.yml` 输出组件 APK；`force=yes` 可无条件构建基础固件。
 - **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`release`（默认 `yes`）
 - **已验证**: XG-PON 光口、2.5G LAN（EN8811H）、PPPoE、低内存更新方案（`openclash_lowmem_update.sh`，每日 03:00 停服更新）
 
@@ -159,7 +172,7 @@
 ```
 ├── .github/workflows/
 │   ├── build-ponwrt-xg040g.yml            # 线 1: PonWrt XG-040G-MD
-│   ├── auto-build-ponwrt.yml              # 线 1: 上游更新看门狗 (每 6h)
+│   ├── auto-build-ponwrt.yml              # 线 1: 上游更新看门狗 (每日 03:05 北京)
 │   ├── build-immortalwrt-cudy-tr3000.yml  # 线 2: Cudy TR3000 (自动增量)
 │   ├── build-zwrt-g7615v2.yml             # 线 3: ZWRT ZXHN G7615V2 (ZX279133)
 │   ├── build-zwrt-f7005mv3.yml            # 线 4: ZWRT ZXHN F7005MV3（机型） (ZX279133, 包集合同线 3 但无 Wi-Fi)

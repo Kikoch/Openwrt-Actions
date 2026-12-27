@@ -1,6 +1,6 @@
 # PonWrt 上游更新看门狗（内核/组件分流，2026-12-27 重构）
 #
-# 每 6 小时检查 pbs05/ponwrt master HEAD，与 refs/ponwrt.last-built-ref 比对：
+# 每日检查 pbs05/ponwrt master HEAD，与 refs/ponwrt.last-built-ref 比对：
 #   - 命中内核/平台路径 -> 抬 pin 并派发基础固件构建（sysupgrade 整包升级）
 #   - 仅用户态变更     -> 不编固件，派发 daily-ponwrt-packages.yml 输出组件 APK
 #   - force=yes        -> 无条件构建一次基础固件
@@ -12,8 +12,10 @@ name: Auto-build PonWrt on upstream update
 
 on:
   schedule:
-    # 00:17 / 06:17 / 12:17 / 18:17 UTC = 08:17 / 14:17 / 20:17 / 02:17 北京时间
-    - cron: '17 */6 * * *'
+    # 19:05 UTC = 北京时间次日 03:05。
+    # 与 auto-track-zwrt-upstream.yml (19:00 UTC / 03:00) 同窗口错峰 5 分钟，
+    # 避免两条追新流同时 push main 更新各自的基线文件；日更 APK 统一在 20:10/20:15 UTC。
+    - cron: '5 19 * * *'
   workflow_dispatch:
     inputs:
       force:

@@ -13,7 +13,8 @@
 # 策略：all_kmods 不进自动追新，只在手动 Run workflow 时按设备开启（registry 管控），
 # 防止自动追新产出新 vermagic 固件却不更新专属 kmod 源。
 #
-# cron 是 UTC。19:00 UTC = 北京时间次日 03:00。
+# cron 是 UTC。19:00 UTC = 北京时间次日 03:00；
+# PonWrt 追新在 19:05 UTC (03:05)，两条同窗口错峰 5 分钟，避免同时 push main。
 name: Auto-track ZWRT next (kernel / userspace split)
 
 on:
@@ -125,5 +126,8 @@ jobs:
             echo "Baseline already current."
           else
             git commit -m "chore: advance ZWRT next baseline to ${{ steps.check.outputs.head }} [skip ci]"
-            git push origin HEAD:main
+            if ! git push origin HEAD:main; then
+              git pull --rebase --autostash origin main
+              git push origin HEAD:main
+            fi
           fi
