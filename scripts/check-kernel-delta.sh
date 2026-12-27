@@ -36,6 +36,16 @@ TOTAL=$(wc -l < "$FILES")
 HITS="$(grep -E "$KERNEL_RE" "$FILES" | sort -u || true)"
 HIT_COUNT=$(printf '%s' "$HITS" | grep -c . || true)
 
+# GitHub compare API 的 files 数组最多 300 项且不支持按文件分页；
+# 命中上限时保守判 yes（宁可多编一次固件，不可漏掉内核变更让设备装错 APK）。
+if [ "$TOTAL" -ge 300 ]; then
+  echo "::warning::compare 文件数达到 GitHub API 300 上限，保守按内核变更处理"
+  KERNEL_CHANGED=yes
+  echo "KERNEL_CHANGED=$KERNEL_CHANGED" >> "$GITHUB_ENV"
+  printf 'KERNEL_CHANGED=%s\n' "$KERNEL_CHANGED"
+  exit 0
+fi
+
 if [ "$HIT_COUNT" -gt 0 ]; then
   KERNEL_CHANGED=yes
   echo "内核/平台变更: $HIT_COUNT 个路径命中（总变更 $TOTAL 个文件）"

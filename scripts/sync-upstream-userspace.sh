@@ -17,12 +17,21 @@ HEAD_REF="${HEAD_REF:?HEAD_REF 必填}"
 TOPDIR="${TOPDIR:-/workdir/openwrt}"
 
 TMP="$(mktemp)"
-trap 'rm -f "$TMP"' EXIT
+trap 'rm -f "$TMP" "$TMP.all" "$TMP.removed" "$TMP.updated"' EXIT
 
 gh api --paginate \
   "repos/${UPSTREAM_REPO}/compare/${BASE_REF}...${HEAD_REF}?per_page=100" \
-  --jq '.files[]? | select(.filename | test("^package/") and (test("^package/kernel/") | not)) | "\(.status)\t\(.filename)"' \
-  > "$TMP"
+  --jq '.files[]? | "\(.status)\t\(.filename)"' > "$TMP.all"
+
+ALL_COUNT=$(wc -l < "$TMP.all")
+# GitHub compare API 的 files 数组最多 300 项且不支持按文件分页；
+# 达到上限说明可能漏掉后面的用户态包，必须中止，不能产出残缺 APK feed。
+if [ "$ALL_COUNT" -ge 300 ]; then
+  echo "::error::compare 文件数达到 GitHub API 300 上限（$ALL_COUNT），无法保证用户态包同步完整，中止" >&2
+  exit 1
+fi
+
+awk -F '\t' '$2 ~ /^package\// && $2 !~ /^package\/kernel\//' "$TMP.all" > "$TMP"
 
 COUNT=$(wc -l < "$TMP")
 if [ "$COUNT" -eq 0 ]; then
