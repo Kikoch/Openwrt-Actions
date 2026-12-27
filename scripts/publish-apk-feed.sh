@@ -58,6 +58,12 @@ with open(path, "w") as f:
               f, ensure_ascii=False, indent=2, sort_keys=True)
     f.write("\n")
 PY
+  # write-base-manifest.sh 产出的底座清单必须一起发布，否则日更流在
+  # "Load device base manifest" 读不到 base/<device>.json 会直接 skip=true。
+  if [ -f "$FEED_OUT/base/${DEVICE}.json" ]; then
+    mkdir -p "$WORK/base"
+    cp -f "$FEED_OUT/base/${DEVICE}.json" "$WORK/base/${DEVICE}.json"
+  fi
   cp -f "$FEED_OUT/public-key.pem" "$WORK/public-key.pem"
   git -C "$WORK" add -A
   if git -C "$WORK" diff --cached --quiet; then

@@ -545,6 +545,8 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         DEVICE: xg-040g-md
         FEED_OUT: ${{ runner.temp }}/ponwrt-apk-feed
+        BASE_REF: ${{ env.SOURCE_REF }}
+        UPSTREAM_HEAD: ${{ env.SOURCE_REF }}
       run: bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
 
     - name: Upload firmware directory
