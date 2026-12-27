@@ -50,7 +50,7 @@ ZWRT 基线 `refs/zwrt-next.last-built-ref` 由**构建/日更完整发布成功
 | # | Workflow | 设备 / SoC | 源码 | 状态 |
 |---|----------|-----------|------|------|
 | 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [pbs05/ponwrt](https://github.com/pbs05/ponwrt)，`REPO_REF` 由看门狗跟随 master HEAD 自动抬升（当前 `c2dec6dfb8`） | 主力，保留 XG-PON 光口 |
-| 2 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT) `next`；wrapper 默认 pin `b3bbdd69`（三线统一，含 `#274` ALL_KMODS 修复）；日常由 auto-track 按内核/组件分流派发 | 含 zram / NPU-SQM；Wi-Fi 走原生 mt76；FTTR 下行接线由上游 DTS 原生提供，本地 patch 已删；网关现装 `kmod-bonding` / `kmod-leds-pwm` 已补入 |
+| 2 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT) `next`；wrapper 默认 pin 由 resolve job 从 `refs/zwrt-next.last-built-ref` 读取（三线统一）；日常由 auto-track 按内核/组件分流派发 | 含 zram / NPU-SQM；Wi-Fi 走原生 mt76；FTTR 下行接线由上游 DTS 原生提供，本地 patch 已删；网关现装 `kmod-bonding` / `kmod-leds-pwm` 已补入 |
 | 3 | `build-zwrt-f7005mv3.yml` | ZTE ZXHN F7005MV3（机型） / ZX279133（10G-EPON/XG-PON ONU） | 同上 `next` | 与线 2 **软件包集合除 Wi-Fi 外完全一致**；本机 `wifi=0` 无射频、无 wlan 分区 ⇒ **不带任何 Wi-Fi 组件**（反向断言）；分区布局不同（kernel 16M@`0x700000` + ubi 233M@`0x1700000`）；首刷走 `tftpboot` |
 | 4 | `build-zwrt-g7615av5.yml` | ZTE ZXHN G7615AV5 / ZX279133（联通 FTTR 主网关） | 同上 `next` | 配置已固化为 VM 实战完整 `.config`（353 包，**不含 design 主题**，默认 bootstrap）；板级 `DEVICE_PACKAGES` 自带 `zte-fttrd` + `luci-app-zte-fttr`；首刷串口 `loady`（initramfs.itb 必需）|
 
@@ -160,7 +160,7 @@ ZWRT 基线 `refs/zwrt-next.last-built-ref` 由**构建/日更完整发布成功
 
 ## 可复现性
 
-- **源码定版**: `refs/ponwrt.last-built-ref`（PonWrt）与 `refs/zwrt-next.last-built-ref`（ZWRT）记录已派发的上游 commit；三条 ZWRT wrapper 的默认 pin 统一 `b3bbdd69`，手动 `source_ref` 可覆盖
+- **源码定版**: `refs/ponwrt.last-built-ref`（PonWrt）与 `refs/zwrt-next.last-built-ref`（ZWRT）记录已发布成功的上游 commit；三条 ZWRT wrapper 各有 `resolve` job 从该基线文件读取默认 pin（与 PonWrt 一致，手动派发也不会跑旧 pin），显式 `source_ref` 可覆盖
 - **feeds**: 默认不钉版本（跟随上游）；需要复现旧构建时显式 `pin_feeds=yes`，并同步确认 `configs/ponwrt/ponwrt-feeds.conf` 的 7 个 feed 提交与源码同期
 - **dl/ / ccache 缓存**: 按实际 `SOURCE_REF` + 设备 + 配置哈希分 key；日更组件 APK 另按 `base_ref` 独立缓存，同一底座连续多天复用
 - **旧记录清理**: 自动删除 7 天前 / 超出 3 条的 workflow runs；ZWRT 三线的 Release 按设备 tag 前缀各保留最近 5 个
