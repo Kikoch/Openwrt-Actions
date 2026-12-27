@@ -107,6 +107,7 @@ on:
       - "patches/airoha-kernel/**"
       - "patches/airoha-xpon/**"
       - "scripts/apply-pon-driver-patches.sh"
+      - "scripts/fix-pon-userspace-rust-include.sh"
       # 2026-12-27: refs/ponwrt.last-built-ref 由 auto-build-ponwrt.yml 在派发成功后
       # 回写，不再放进 push.paths，否则一次上游更新会触发「push + dispatch」两次构建。
       # 手动改 pin 后请直接 Run workflow。
@@ -287,6 +288,14 @@ jobs:
 
     - name: Install feeds
       run: cd openwrt && ./scripts/feeds install -a
+
+    # 2026-12-27: immortalwrt/packages 3a9f8b5d42 移除 feeds/packages/lang/rust/,
+    # pon_userspace 的 airoha-ponctl / airoha-pon-daemons 仍引用旧路径 -> 迁到核心助手。
+    - name: Fix pon_userspace Rust include (packages feed 移除 rust/host)
+      run: |
+        chmod +x scripts/fix-pon-userspace-rust-include.sh
+        cd openwrt
+        "$GITHUB_WORKSPACE/scripts/fix-pon-userspace-rust-include.sh"
 
     # 必须放在 feeds install 之后: airoha-xpon 驱动在 pon_drivers feed 里,
     # 而 feeds 源码要 update 之后才存在 (diy-part1 阶段还没有)。
