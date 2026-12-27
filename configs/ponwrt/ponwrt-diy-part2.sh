@@ -63,8 +63,21 @@ make defconfig
 # 一条硬断言 (ppp 那三个包就是教训) —— 关没关掉看注解即可。
 # 2026-10-06 追加: WiFi 全家桶 / 冗余 PHY / hwmon / i2c-core 同样只观测,
 #   因为 feeds 里的 luci-app-* 有可能 DEPENDS wpad 把它们 select 回来。
-SYMS="$(grep -aE 'shellsync|kmod-macvlan|luci-app-iptv|iptv-zh-cn|adblock|kmod-mppe|ovpn-backports|libi2c|i2c-tools|i2c-core|hwmon-core|mt76|mt791|cfg80211|mac80211|PACKAGE_wpad|PACKAGE_hostapd|wireless-regdb|wifi-scripts|nl80211|PACKAGE_iw=|zn515|phy-realtek|phy-maxlinear|rtl826x|KERNEL_DEBUG|CCACHE|CONFIG_DEVEL|COLLECT_KERNEL_DEBUG|luci-theme|luci-i18n-ddns|luci-proto-wireguard|PACKAGE_zram|PACKAGE_kmod-zram|udptunnel|PACKAGE_luci-compat|nft-tproxy|inet-diag|airoha-npu|BUSYBOX_CONFIG_DEVMEM' .config | sort -u || true)"
+SYMS="$(grep -aE 'shellsync|kmod-macvlan|luci-app-iptv|iptv-zh-cn|adblock|kmod-mppe|ovpn-backports|libi2c|i2c-tools|i2c-core|hwmon-core|mt76|mt791|cfg80211|mac80211|PACKAGE_wpad|PACKAGE_hostapd|wireless-regdb|wifi-scripts|nl80211|PACKAGE_iw=|zn515|phy-realtek|phy-maxlinear|rtl826x|KERNEL_DEBUG|CCACHE|CONFIG_DEVEL|COLLECT_KERNEL_DEBUG|luci-theme|luci-i18n-ddns|luci-proto-wireguard|PACKAGE_zram|PACKAGE_kmod-zram|udptunnel|PACKAGE_luci-compat|nft-tproxy|inet-diag|airoha-npu|BUSYBOX_CONFIG_DEVMEM|RUST_TOOLCHAIN|USE_RUST' .config | sort -u || true)"
 echo "::warning::$(esc "defconfig 之后的相关符号实况:${NL}${SYMS}")"
+
+# 早失败: Rust 工具链未生效会在 1.5 小时编译末尾才报 cargo: No such file or directory。
+# toolchain/Config.in 的 choice 以 RUST_TOOLCHAINOPTS 为提示条件, 缺它时
+# CONFIG_RUST_TOOLCHAIN_PREBUILT 会被 defconfig 丢弃, 但 USE_RUST_TOOLCHAIN 仍为 y,
+# 核心 rust-package.mk 指向未安装的 cargo -> airoha-ponctl 编译必炸。这里 40 秒内拦住。
+for sym in CONFIG_RUST_TOOLCHAINOPTS CONFIG_RUST_TOOLCHAIN_PREBUILT CONFIG_USE_RUST_TOOLCHAIN; do
+  if ! grep -q "^${sym}=y" .config; then
+    echo "FATAL: ${sym} 在 defconfig 之后不是 y —— Rust 工具链不会安装"
+    err "FATAL: ${sym} 在 defconfig 之后不是 y${NL}$(grep -aE 'RUST_TOOLCHAIN|USE_RUST' .config | sort -u || true)"
+    exit 1
+  fi
+done
+echo "=== Rust prebuilt 工具链已在 .config 生效 ==="
 
 # 早失败: MULTI_PROFILE 若还开着, 后面会白编两个多小时, 而且编译步骤
 # 写 $GITHUB_ENV 时会因为多行直接被打失败。这里几十秒内就拦住。
