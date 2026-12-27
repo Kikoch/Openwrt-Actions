@@ -565,7 +565,7 @@ jobs:
           已通过产物校验: profile ${{ env.EXPECT_PROFILE }} / 板名 ${{ env.EXPECT_BOARD }}
 
           ## 用户态 APK 源
-          `https://kikoch.github.io/Openwrt-Actions/packages/xg-040g-md/packages.adb`
+          `https://kikoch.github.io/PonWrt-Actions/packages/xg-040g-md/packages.adb`
           与固件同签名（公钥随固件编入 `/etc/apk/keys/public-key.pem`），
           `apk update && apk upgrade` 即可跟上游最新，无需 sysupgrade 重启。
           PonWrt 上游无 fwupdate，内核/平台变更时仍需 sysupgrade 整包升级。
@@ -581,7 +581,7 @@ jobs:
         keep_minimum_runs: 3
 
     - name: Prune old Releases (PonWrt only)
-      # 全仓库 keep_latest 会误删 ZWRT 三线 Release，改按 PonWrt_ 前缀各保留最近 5 条
+      # 全仓库 keep_latest 会误删其它 Release，改按 PonWrt_ 前缀各保留最近 5 条
       if: github.event.inputs.release == 'yes' && !cancelled()
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

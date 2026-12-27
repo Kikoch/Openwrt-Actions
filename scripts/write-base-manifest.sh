@@ -64,7 +64,7 @@ data = {
     "kernel_release": krel,
     "libc_version": libc,
     "core_libs": core_libs,
-    "apk_feed": f"https://kikoch.github.io/Openwrt-Actions/packages/{device}/packages.adb",
+    "apk_feed": f"https://kikoch.github.io/PonWrt-Actions/packages/{device}/packages.adb",
 }
 with open(path, "w") as f:
     json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)

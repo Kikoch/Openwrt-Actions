@@ -13,8 +13,7 @@ name: Auto-build PonWrt on upstream update
 on:
   schedule:
     # 19:05 UTC = 北京时间次日 03:05。
-    # 与 auto-track-zwrt-upstream.yml (19:00 UTC / 03:00) 同窗口错峰 5 分钟，
-    # 避免两条追新流同时 push main 更新各自的基线文件；日更 APK 统一在 20:10/20:15 UTC。
+    # 与 ZWRT-Actions 仓库的 auto-track-zwrt-upstream.yml (19:00 UTC / 03:00) 同窗口错峰 5 分钟。
     - cron: '5 19 * * *'
   workflow_dispatch:
     inputs:

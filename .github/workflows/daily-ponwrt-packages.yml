@@ -12,8 +12,7 @@ name: Daily PonWrt userspace APK feed
 
 on:
   schedule:
-    # 20:15 UTC = 北京时间次日 04:15；与 daily-zwrt-packages.yml (20:10 UTC)
-    # 同窗口错峰 5 分钟，避开 gh-pages 推送竞争
+    # 20:15 UTC = 北京时间次日 04:15；与 ZWRT-Actions 仓库 04:10 日更同窗口错峰 5 分钟
     - cron: '15 20 * * *'
   workflow_dispatch:
     inputs:
