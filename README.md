@@ -186,7 +186,6 @@
 │   ├── auto-track-zwrt-upstream.yml        # ZWRT next 上游看门狗 (内核/组件分流, 先派发后推进基线)
 │   ├── daily-zwrt-packages.yml             # ZWRT 三设备按天组件 APK 日更 (底座 = base/<device>.json)
 │   ├── daily-ponwrt-packages.yml           # PonWrt XG-040G-MD 按天组件 APK 日更
-│   └── publish-artifacts-to-release.yml   # 手动发布产物到 Release
 │   └── _zwrt-build.yml                    # 线 3/4/5 共用构建骨架 (workflow_call, 不进任何 paths)
 ├── scripts/
 │   ├── verify-firmware.sh                 # 产物层校验 + 归档 (共用实现, 不进任何 paths)
@@ -296,7 +295,6 @@ PON 驱动和 LuCI 页面存在，不代表一定能通过你的运营商 OLT �
 - [ ] 派发一次 PonWrt 基础固件构建 + 一次 `daily-ponwrt-packages.yml`，验证 `packages/xg-040g-md/packages.adb` 同签名校验
 - [ ] 观察 `auto-track-zwrt-upstream.yml` / `auto-build-ponwrt.yml` 首次内核/组件分流是否符合预期（只出 APK 时不生成新固件）
 - [ ] 设备端实测 `apk update && apk upgrade`（须用户确认，当前未对设备做任何写操作）
-- [ ] `publish-artifacts-to-release.yml` 为历史手动兜底，与自动 Create release 功能重叠，后续可删除
 
 ## License
 
