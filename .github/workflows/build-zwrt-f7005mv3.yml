@@ -25,6 +25,14 @@ name: Build ZWRT F7005MV3（机型）
         description: 是否创建 Release (yes/no)
         required: false
         default: 'yes'
+      all_kmods:
+        description: 编译全部内核模块并发布专属 kmod 源 (yes/no；会显著增加编译耗时/磁盘)
+        required: false
+        default: 'no'
+        type: choice
+        options:
+        - 'no'
+        - 'yes'
   push:
     branches:
     - main
@@ -52,5 +60,6 @@ jobs:
       source_ref: ${{ github.event.inputs.source_ref || '' }}
       wifi: ${{ github.event.inputs.wifi || 'none' }}
       skip_verify: ${{ github.event.inputs.skip_verify || 'no' }}
-      release: ${{ github.event.inputs.release || 'no' }}
+      release: ${{ github.event.inputs.release || 'yes' }}
+      all_kmods: ${{ github.event.inputs.all_kmods || 'no' }}
     secrets: inherit

@@ -10,6 +10,7 @@ env:
   REQUIRED_PKGS: ${{ inputs.required_pkgs }}
   SOURCE_REF: ${{ inputs.source_ref }}
   WIFI_CHOICE: ${{ inputs.wifi }}
+  ALL_KMODS: ${{ inputs.all_kmods }}
   TZ: Asia/Shanghai
   UPLOAD_FIRMWARE: 'true'
 permissions:
@@ -122,6 +123,8 @@ jobs:
         esac
     - name: Inject fwupdate & apk feed defaults
       shell: bash
+      env:
+        ALL_KMODS: ${{ inputs.all_kmods }}
       run: |
         set -euo pipefail
         bash "$GITHUB_WORKSPACE/scripts/inject-fwupdate-defaults.sh"
@@ -231,6 +234,15 @@ jobs:
             exit 1
             ;;
         esac
+        # all_kmods=yes: 把全部内核模块编为 m 并从固件镜像剥离，
+        # 与本次固件共享同一签名密钥与 vermagic，发布到专属 kmod 源。
+        # 注意：extra.config 中显式 =y 的关键模块（kmod-zram / kmod-npu-tun /
+        # kmod-tun / kmod-mt7915e / kmod-bonding / kmod-leds-pwm 等）在 defconfig
+        # 中会被保留为 =y，不会把开机必需驱动剔出镜像；下面的断言负责兜底。
+        if [ "${ALL_KMODS:-no}" = "yes" ]; then
+          echo "CONFIG_ALL_KMODS=y" >> .config
+          echo "ALL_KMODS=yes" >> "$GITHUB_ENV"
+        fi
         echo "WIFI_CHOICE=$WIFI" >> $GITHUB_ENV
         echo "=== 第二轮 defconfig ==="
         make defconfig
@@ -272,6 +284,7 @@ jobs:
         # 没有它, wpad 掉了要等 53 分钟编译完才在产物层发现。
         if [ "${WIFI:-mtwifi}" != "none" ]; then
           assert_y PACKAGE_wpad-openssl                     "wpad-openssl 未开 —— 驱动装上也开不出热点"
+          assert_y PACKAGE_kmod-mt7915e                     "mt76 无线驱动必须 =y —— ALL_KMODS 不能把开机必需驱动踢出镜像"
         fi
 
         # --- kmod-tun 语义随上游变化（18b484bb 起 npu-tun 改为 metapackage）---
@@ -454,12 +467,31 @@ jobs:
       with:
         name: ZWRT_${{ inputs.device }}_${{ env.ARTIFACT_SUFFIX }}_apk_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
         path: ${{ github.workspace }}/zwrt-mesh-apk
+    - name: Build kmod APK feed
+      id: kmod_feed
+      shell: bash
+      if: inputs.all_kmods == 'yes' && steps.compile.outcome == 'success' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      run: |
+        set -euo pipefail
+        export KMOD_FEED_OUT="$RUNNER_TEMP/zwrt-kmod-feed"
+        echo "KMOD_FEED_OUT=$KMOD_FEED_OUT" >> "$GITHUB_ENV"
+        bash "$GITHUB_WORKSPACE/scripts/build-kmod-feed.sh"
+    - name: Publish kmod feed to GitHub Pages
+      id: kmod_feed_publish
+      shell: bash
+      if: steps.kmod_feed.outcome == 'success' && !cancelled()
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_WORKSPACE/scripts/publish-kmod-feed.sh"
     - name: Organize files
       id: organize
       if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outcome == 'success' && !cancelled()
       run: |
         cd openwrt/bin/targets/*/*
         rm -rf packages
+        # GitHub Release 附件名大小写不敏感：OpenWrt 的 sha256sums 与
+        # verify-firmware.sh 归档的 SHA256SUMS 会撞名，导致 asset update 404。
+        [ -f sha256sums ] && mv sha256sums sha256sums.openwrt.txt
         echo "FIRMWARE=$PWD" >> $GITHUB_ENV
     - name: Prepare fwupdate release image
       id: prepare_release
@@ -480,7 +512,7 @@ jobs:
       if: steps.compile.outcome == 'success' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
       run: |
         set -euo pipefail
-        FEED_OUT="$RUNNER_TEMP/zwrt-apk-feed"
+        export FEED_OUT="$RUNNER_TEMP/zwrt-apk-feed"
         echo "FEED_OUT=$FEED_OUT" >> "$GITHUB_ENV"
         bash "$GITHUB_WORKSPACE/scripts/build-apk-feed.sh"
     - name: Publish APK feed to GitHub Pages
@@ -528,6 +560,11 @@ jobs:
           本源只包含本次同签名、无 `kmod-*`/`kernel` 依赖的用户态 APK，设备 `/etc/apk/keys/public-key.pem`
           已内置对应公钥，可直接 `apk update && apk add <包名>` / `apk upgrade <包名>`。
           内核模块与固件强绑定，必须整包升级，不通过此源分发。
+
+          ## 专属 kmod 源（all_kmods=${{ inputs.all_kmods }}）
+
+          ${{ inputs.all_kmods == 'yes' && format('本次以 `CONFIG_ALL_KMODS=y` 编译，全部可编译 `kmod-*` 已打包为同签名、同 vermagic 的独立 APK（共 {0} 个）。', env.KMOD_FEED_COUNT) || '本次未开启 `all_kmods`，固件仍为 Lite 精简版；如需全部内核模块，手动派发时选择 `all_kmods=yes` 生成专属 kmod 源。' }}
+          ${{ inputs.all_kmods == 'yes' && format('kmod 源：`https://kikoch.github.io/Openwrt-Actions/kmod/{0}/packages.adb`（设备 `customfeeds.list` 已自动加入，`apk update && apk add <kmod-包名>` 即可按需安装）。', inputs.device) || '' }}
 
           ## 分区与首刷
 
@@ -605,3 +642,8 @@ jobs:
         required: false
         type: string
         default: 'yes'
+      all_kmods:
+        description: yes/no（CONFIG_ALL_KMODS=y + 自建同签名 kmod 源）
+        required: false
+        type: string
+        default: 'no'

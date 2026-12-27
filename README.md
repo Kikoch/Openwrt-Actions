@@ -122,6 +122,13 @@
   因此跨版本固件与 APK feed 始终同签名，可直接 `apk update && apk add/upgrade <包名>`，
   不需要 `--allow-untrusted`。内核模块与固件 vermagic 强绑定，不通过此源分发。
 - 通用 OpenWrt/ImmortalWrt SNAPSHOT `distfeeds.list` 在新固件中默认禁用（ABI 不兼容）。
+- **专属 kmod 源（`all_kmods=yes`，可选）**：手动 Run workflow 时选择 `all_kmods=yes`，
+  等价于追加 `CONFIG_ALL_KMODS=y`，把全部可编译 `kmod-*` 编成独立 APK（固件仍只内置
+  `extra.config` 中显式 `=y` 的开机必需模块，保持 Lite 体积），并以同一 `APK_SIGNING_KEY`
+  签名发布到 `https://kikoch.github.io/Openwrt-Actions/kmod/<device>/packages.adb`。
+  该构建的 `customfeeds.list` 会自动加入这一行；`apk update && apk add <kmod-包名>` 即可按需装。
+  代价是编译耗时与磁盘占用显著上升，且 kmod 与当次内核 `vermagic` 强绑定——
+  每次发布都整目录替换，不能直接跨 vermagic 混装，也不能用 APK 升级 kernel 本体。
 
 ## 可复现性
 
@@ -155,7 +162,9 @@
 │   ├── inject-fwupdate-defaults.sh        # 注入 fwupdate / apk 源首次启动默认值
 │   ├── prepare-fwupdate-release.sh        # 生成 fwupdate 兼容 .bin 与 Release tag
 │   ├── build-apk-feed.sh                  # 抽取纯用户态 APK 并生成同签名 packages.adb
-│   └── publish-apk-feed.sh                # 推送 packages/<device>/ 到 gh-pages
+│   ├── publish-apk-feed.sh                # 推送 packages/<device>/ 到 gh-pages
+│   ├── build-kmod-feed.sh                 # all_kmods=yes: 抽取全部 kmod-*.apk 并同签名建索引
+│   └── publish-kmod-feed.sh               # all_kmods=yes: 推送 kmod/<device>/ 到 gh-pages
 ├── patches/
 │   ├── airoha-kernel/947-01, 947-02       # QDMA SRAM 拥塞剖面
 │   └── airoha-xpon/949-*                 # MBI RX 溢出复位
@@ -183,7 +192,7 @@
 | 分支 | 状态 | 内容 |
 |---|---|---|
 | `main` | **活跃** | 云编译配置、workflow、产物校验脚本（就是这里） |
-| [`gh-pages`](https://github.com/Kikoch/Openwrt-Actions/tree/gh-pages) | **活跃** | ZWRT 用户态 APK 源 `packages/<device>/packages.adb` + 签名公钥 |
+| [`gh-pages`](https://github.com/Kikoch/Openwrt-Actions/tree/gh-pages) | **活跃** | ZWRT 用户态 APK 源 `packages/<device>/packages.adb`、可选专属 kmod 源 `kmod/<device>/packages.adb` + 签名公钥 |
 | [`flash-guides`](https://github.com/Kikoch/Openwrt-Actions/tree/flash-guides) | 冻结·内容分支 | 刷机 / 救砖手册（孤立分支） |
 | [`xg-backup`](https://github.com/Kikoch/Openwrt-Actions/tree/xg-backup) | 冻结·内容分支 | Nokia XG 系列原厂分区备份 mtd0-16，643 MB（孤立分支） |
 | `verify-192-upstream` | **2026-12-19 冻结·过时** | V2 的旧适配线（pin `c1c3b86b`，12-14）。main 早在 12-15 就抬到 78e5fc46 并删除本地 FTTR DTS patch，**分支反而更旧**。auto-track 已改回派发 main，不要再从此分支取文件 |
@@ -198,7 +207,7 @@
 1. 改对应的 `.config` 并 push 到 main → 自动触发（或在 Actions 页手动 Run workflow）
 2. 编译约 1.5~2.5 小时（命中 `dl/` 缓存会更快）
 3. 产物校验通过后，在 run 页底部 **Artifacts** 下载固件目录
-4. ZWRT 三线校验通过后默认自动发布 Release（含 fwupdate `.bin`），并同步更新 `gh-pages` 的用户态 APK 源；`release: no` 可只出 artifact
+4. ZWRT 三线校验通过后默认自动发布 Release（含 fwupdate `.bin`），并同步更新 `gh-pages` 的用户态 APK 源；`release: no` 可只出 artifact。需要全部内核模块时，Run workflow 选 `all_kmods=yes` 额外发布同签名 kmod 源
 
 ## 已知偏差与待统一项
 
