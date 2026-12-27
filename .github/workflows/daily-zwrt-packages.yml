@@ -51,12 +51,35 @@ env:
   TZ: Asia/Shanghai
 
 jobs:
+  # job 级 if 不能用 matrix（GitHub Actions 在展开矩阵前求值，会报
+  # Unrecognized named-value: 'matrix' 导致整份 workflow 校验失败）；
+  # 改由 resolve 生成设备列表，build 只跑选中的设备。
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.devices.outputs.matrix }}
+    steps:
+      - id: devices
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WANT: ${{ github.event.inputs.device }}
+        run: |
+          ALL='["g7615v2","g7615av5","f7005mv3"]'
+          if [ "$EVENT_NAME" = "schedule" ] || [ -z "$WANT" ] || [ "$WANT" = "all" ]; then
+            echo "matrix=$ALL" >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix=[\"$WANT\"]" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: resolve
     runs-on: ${{ vars.ZWRT_RUNNER || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
+        device: ${{ fromJSON(needs.resolve.outputs.matrix) }}
         include:
           - device: g7615v2
             config_file: configs/zwrt-g7615v2/zwrt-g7615v2-extra.config
@@ -70,7 +93,6 @@ jobs:
             config_file: configs/zwrt-f7005mv3/zwrt-f7005mv3-extra.config
             wifi: none
             board_patch: ''
-    if: github.event_name == 'schedule' || github.event.inputs.device == 'all' || github.event.inputs.device == matrix.device
     steps:
     - name: Checkout
       uses: actions/checkout@v5
