@@ -129,6 +129,20 @@ jobs:
       env:
         UPSTREAM_REPO_URL: https://github.com/${{ env.UPSTREAM_REPO }}
 
+    - name: Sync feeds.conf.default from upstream HEAD
+      if: steps.base.outputs.skip != 'true'
+      shell: bash
+      env:
+        HEAD_REF: ${{ env.UPSTREAM_REF }}
+      run: |
+        set -euo pipefail
+        cd /workdir/openwrt
+        git fetch -q origin "$HEAD_REF"
+        if git cat-file -e FETCH_HEAD:feeds.conf.default 2>/dev/null; then
+          git checkout -q FETCH_HEAD -- feeds.conf.default
+          echo "feeds.conf.default 已同步到上游 $HEAD_REF"
+        fi
+
     - name: Install stable APK signing key
       if: steps.base.outputs.skip != 'true'
       shell: bash

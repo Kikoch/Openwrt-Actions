@@ -40,6 +40,8 @@ else
   echo "同步 $COUNT 个用户态包文件变更（BASE ${BASE_REF:0:12} -> HEAD ${HEAD_REF:0:12}）"
   cd "$TOPDIR"
   git fetch -q origin "$HEAD_REF"
+  # 用 FETCH_HEAD 而非 "$HEAD_REF"：HEAD_REF 可能是分支名（next/master），
+  # 本地无同名分支时 `git checkout next -- path` 会失败；FETCH_HEAD 对分支/SHA/tag 均有效。
   # 路径含空格/特殊字符时用 -z 流处理；这里先把 removed 与 updated 分开
   : > "$TMP.removed"
   : > "$TMP.updated"
@@ -51,7 +53,7 @@ else
     esac
   done < "$TMP"
   if [ -s "$TMP.updated" ]; then
-    xargs -a "$TMP.updated" git checkout -q "$HEAD_REF" --
+    xargs -a "$TMP.updated" git checkout -q FETCH_HEAD --
   fi
   if [ -s "$TMP.removed" ]; then
     while IFS= read -r path; do
