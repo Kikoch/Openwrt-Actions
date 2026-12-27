@@ -129,3 +129,7 @@ luci-app-zte-fttr
 # 在线固件升级（fwupdate + LuCI）
 fwupdate
 luci-app-fwupdate
+
+# 网关现装内核模块（逐包比对补齐，不可跨 vermagic 保留）
+kmod-bonding
+kmod-leds-pwm
