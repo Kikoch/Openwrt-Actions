@@ -102,12 +102,33 @@
 `configs/cudy-tr3000/cudy-tr3000-required-packages.txt`、`configs/zwrt-g7615v2/zwrt-g7615v2-required-packages.txt`、
 `configs/zwrt-f7005mv3/zwrt-f7005mv3-required-packages.txt`、`configs/zwrt-g7615av5/zwrt-g7615av5-required-packages.txt`。只放「缺了就废」的包，别塞可选包，否则校验会变成噪音。
 
+## fwupdate 在线升级与用户态 APK 源（2026-12-27）
+
+三条 ZWRT 线（G7615V2 / G7615AV5 / F7005MV3（机型））默认编入 `fwupdate` + `luci-app-fwupdate`，
+每次产物校验通过后自动发布 Release（tag `ZWRT_<device>_<REVISION>`，`release=no` 可关闭）：
+
+- **固件升级**：Release 附带 `zwrt-zte-zx279133-<board>-<REVISION>.bin`，与
+  `*-squashfs-sysupgrade.itb` 字节完全一致，仅改名为 `fwupdate` 要求的
+  `-r<N>-<hash>.bin` 格式，`<REVISION>` 取自 `version.buildinfo`（= 设备 `/etc/openwrt_release`
+  的 `DISTRIB_REVISION`）。设备端首次启动脚本把 `fwupdate.main.repo` 固化为
+  `Kikoch/Openwrt-Actions`、`device_match` 固化为板名下划线形式；LuCI「系统 → 固件升级」
+  或 `fwupdate check / download / upgrade` 即可升级。
+- **用户态 APK 源**：`https://kikoch.github.io/Openwrt-Actions/packages/<device>/packages.adb`
+  （`gh-pages` 分支）。只收录本次编译产生的、依赖中不含 `kmod-*` / `kernel` 的用户态 APK，
+  剔除 `base-files`/`libc`/`libgcc`/`kernel` 核心包；默认 `=m` 扩展包包括
+  `luci-app-zte-ops`、`luci-app-zte-ip6-mtu`、`luci-app-flowproxy` 及中文 i18n。
+- **签名锚**：APK 私钥固定存于仓库 Secret `APK_SIGNING_KEY`，公钥在
+  `configs/apk/public-key.pem` 并随每次固件编入设备 `/etc/apk/keys/public-key.pem`。
+  因此跨版本固件与 APK feed 始终同签名，可直接 `apk update && apk add/upgrade <包名>`，
+  不需要 `--allow-untrusted`。内核模块与固件 vermagic 强绑定，不通过此源分发。
+- 通用 OpenWrt/ImmortalWrt SNAPSHOT `distfeeds.list` 在新固件中默认禁用（ABI 不兼容）。
+
 ## 可复现性
 
 - **源码定版**: `build-ponwrt-xg040g.yml` 的 `REPO_REF` 固定 commit，手动 `source_ref` 可覆盖；看门狗抬 pin 时会同步提交并触发构建
 - **feeds**: 默认不钉版本（跟随上游）；需要复现旧构建时显式 `pin_feeds=yes`，并同步确认 `configs/ponwrt/ponwrt-feeds.conf` 的 7 个 feed 提交与源码同期
 - **dl/ 缓存**: 按 feeds + 配置哈希缓存 `dl/`，重复构建省掉数 GB 重复下载
-- **旧记录清理**: 自动删除 7 天前 / 超出 3 条的 workflow runs，Release 只保留最近 3 个
+- **旧记录清理**: 自动删除 7 天前 / 超出 3 条的 workflow runs；ZWRT 三线的 Release 按设备 tag 前缀各保留最近 5 个
 
 ## 仓库结构
 
@@ -130,7 +151,11 @@
 │   ├── verify-zwrt-g7615av5.sh            # 线 5 入口: 源码层 + 委托共用实现
 │   ├── board-patch-g7615v2.sh             # 线 3 board patch (从 workflow 提取, 162 行)
 │   ├── board-patch-g7615av5.sh            # 线 5 board patch (27 行)
-│   └── apply-pon-driver-patches.sh        # feeds install 后注入 949 补丁
+│   ├── apply-pon-driver-patches.sh        # feeds install 后注入 949 补丁
+│   ├── inject-fwupdate-defaults.sh        # 注入 fwupdate / apk 源首次启动默认值
+│   ├── prepare-fwupdate-release.sh        # 生成 fwupdate 兼容 .bin 与 Release tag
+│   ├── build-apk-feed.sh                  # 抽取纯用户态 APK 并生成同签名 packages.adb
+│   └── publish-apk-feed.sh                # 推送 packages/<device>/ 到 gh-pages
 ├── patches/
 │   ├── airoha-kernel/947-01, 947-02       # QDMA SRAM 拥塞剖面
 │   └── airoha-xpon/949-*                 # MBI RX 溢出复位
@@ -139,7 +164,8 @@
 │   ├── cudy-tr3000/                       # extra.config / required-packages.txt / diy-part2.sh
 │   ├── zwrt-g7615v2/                      # extra.config / required-packages.txt
 │   ├── zwrt-f7005mv3/                     # extra.config / required-packages.txt
-│   └── zwrt-g7615av5/                     # extra.config (VM 实战 353 包固化) / required-packages.txt
+│   ├── zwrt-g7615av5/                     # extra.config (VM 实战 353 包固化) / required-packages.txt
+│   └── apk/                                # public-key.pem（与 Secret APK_SIGNING_KEY 配对）
 ├── refs/
 │   ├── ponwrt.last-built-ref              # PonWrt pin 唯一真相源 (看门狗每 6h 写, 2026-12-19 外置)
 │   ├── refs/zwrt-next.last-built-ref           # ZWRT next 权威基线 (线 3/4/5 共用, 自动回写)
@@ -157,6 +183,7 @@
 | 分支 | 状态 | 内容 |
 |---|---|---|
 | `main` | **活跃** | 云编译配置、workflow、产物校验脚本（就是这里） |
+| [`gh-pages`](https://github.com/Kikoch/Openwrt-Actions/tree/gh-pages) | **活跃** | ZWRT 用户态 APK 源 `packages/<device>/packages.adb` + 签名公钥 |
 | [`flash-guides`](https://github.com/Kikoch/Openwrt-Actions/tree/flash-guides) | 冻结·内容分支 | 刷机 / 救砖手册（孤立分支） |
 | [`xg-backup`](https://github.com/Kikoch/Openwrt-Actions/tree/xg-backup) | 冻结·内容分支 | Nokia XG 系列原厂分区备份 mtd0-16，643 MB（孤立分支） |
 | `verify-192-upstream` | **2026-12-19 冻结·过时** | V2 的旧适配线（pin `c1c3b86b`，12-14）。main 早在 12-15 就抬到 78e5fc46 并删除本地 FTTR DTS patch，**分支反而更旧**。auto-track 已改回派发 main，不要再从此分支取文件 |
@@ -171,7 +198,7 @@
 1. 改对应的 `.config` 并 push 到 main → 自动触发（或在 Actions 页手动 Run workflow）
 2. 编译约 1.5~2.5 小时（命中 `dl/` 缓存会更快）
 3. 产物校验通过后，在 run 页底部 **Artifacts** 下载固件目录
-4. 手动触发时填 `release: yes` 同时发布 Release
+4. ZWRT 三线校验通过后默认自动发布 Release（含 fwupdate `.bin`），并同步更新 `gh-pages` 的用户态 APK 源；`release: no` 可只出 artifact
 
 ## 已知偏差与待统一项
 

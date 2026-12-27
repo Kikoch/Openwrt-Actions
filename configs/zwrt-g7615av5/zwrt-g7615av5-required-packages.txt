@@ -106,3 +106,7 @@ luci-app-zmesh
 zmesh-agent
 zte-fttrd
 luci-app-zte-fttr
+
+# 在线固件升级（fwupdate + LuCI）
+fwupdate
+luci-app-fwupdate

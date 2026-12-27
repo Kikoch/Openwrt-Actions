@@ -55,3 +55,7 @@ firewall4
 # defconfig 静默丢弃会在这里被抓住。
 prplmesh
 prplmesh-helper
+
+# 在线固件升级（fwupdate + LuCI）
+fwupdate
+luci-app-fwupdate

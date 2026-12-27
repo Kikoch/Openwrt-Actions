@@ -24,7 +24,7 @@ name: Build ZWRT F7005MV3（机型）
       release:
         description: 是否创建 Release (yes/no)
         required: false
-        default: 'no'
+        default: 'yes'
   push:
     branches:
     - main

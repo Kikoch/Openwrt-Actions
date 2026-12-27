@@ -147,15 +147,15 @@ jobs:
           # verify-zwrt-g7615v2.sh §2c 有完整正向 FTTR 断言；分支 08f43e1
           # 停留在 12-14 的 c1c3b86b，反而更旧。分支冻结，不再派发。
           dispatch build-zwrt-g7615v2.yml main \
-            -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=no
+            -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=yes
           # F7005MV3（机型）: 无 Wi-Fi（本机 wifi=0，无射频、无 wlan 分区）
           # ！该 workflow 的 workflow_dispatch 只有 source_ref / skip_verify / release
           # 三个输入，没有 wifi。任何 -f wifi=… 都会让 gh workflow run 以
           # "unexpected inputs" 422 失败，且不会派发成功。
           dispatch build-zwrt-f7005mv3.yml main \
-            -f source_ref="$HEAD_SHA" -f skip_verify=no -f release=no
+            -f source_ref="$HEAD_SHA" -f skip_verify=no -f release=yes
           # G7615AV5: 上游 2026-12-10 起原生 mt76（mtwifi 整包已退役）
           dispatch build-zwrt-g7615av5.yml main \
-            -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=no
+            -f source_ref="$HEAD_SHA" -f wifi=mt76 -f skip_verify=no -f release=yes
           echo "dispatch failures=$FAILED"
           [ "$FAILED" -eq 0 ] || exit 1

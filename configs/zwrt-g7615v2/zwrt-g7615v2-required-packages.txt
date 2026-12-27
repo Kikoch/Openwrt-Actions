@@ -125,3 +125,7 @@ kmod-tun
 # 内核建出 fttr0 / mini-olt 却没人管理。两者缺一不可, 所以清单里必须列。
 zte-fttrd
 luci-app-zte-fttr
+
+# 在线固件升级（fwupdate + LuCI）
+fwupdate
+luci-app-fwupdate
