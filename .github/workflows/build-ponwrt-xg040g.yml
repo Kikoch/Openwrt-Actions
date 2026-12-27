@@ -88,7 +88,7 @@ on:
       release:
         description: "是否创建 Release (yes/no)"
         required: false
-        default: "no"
+        default: "yes"
   push:
     branches:
       - main
@@ -107,9 +107,9 @@ on:
       - "patches/airoha-kernel/**"
       - "patches/airoha-xpon/**"
       - "scripts/apply-pon-driver-patches.sh"
-      # 2026-12-19: pin 外置到 refs/ponwrt.last-built-ref（看门狗只写这个文件，
-      # 不再 push workflow 文件）。手动改 pin 必须触发构建。
-      - "refs/ponwrt.last-built-ref"
+      # 2026-12-27: refs/ponwrt.last-built-ref 由 auto-build-ponwrt.yml 在派发成功后
+      # 回写，不再放进 push.paths，否则一次上游更新会触发「push + dispatch」两次构建。
+      # 手动改 pin 后请直接 Run workflow。
       # 注入逻辑仍在本文件里, 改它也要真编一次。
       # 本文件是本线专属, TR3000 的 paths 不含它, 不会误拉起那条 3.5h 线。
       - ".github/workflows/build-ponwrt-xg040g.yml"
@@ -210,8 +210,22 @@ jobs:
         git clone $REPO_URL openwrt
         cd openwrt
         git checkout -q $REF
-        echo "SOURCE_REF=$REF" >> $GITHUB_ENV
+        echo "SOURCE_REF=$(git rev-parse HEAD)" >> $GITHUB_ENV
         ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
+
+    - name: Install stable APK signing key
+      shell: bash
+      env:
+        APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+      run: |
+        set -euo pipefail
+        [ -n "${APK_SIGNING_KEY:-}" ] || { echo "::error::缺少 Secret APK_SIGNING_KEY" >&2; exit 1; }
+        printf '%s\n' "$APK_SIGNING_KEY" > /workdir/openwrt/private-key.pem
+        chmod 600 /workdir/openwrt/private-key.pem
+        openssl ec -in /workdir/openwrt/private-key.pem -pubout -out /workdir/openwrt/public-key.pem
+        cmp -s /workdir/openwrt/public-key.pem "$GITHUB_WORKSPACE/configs/apk/public-key.pem" || {
+          echo "::error::APK_SIGNING_KEY 与 configs/apk/public-key.pem 不匹配" >&2; exit 1;
+        }
 
     - name: Cache downloads (dl/)
       # 缓存已下载的软件包源码，重复构建可省掉数 GB 重复下载。
@@ -315,6 +329,13 @@ jobs:
         echo "::error::$(esc "defconfig 之后的相关符号实况:${NL}${EV}")"
         echo "::error::$(esc "脚本末尾 30 行:${NL}$(tail -30 "$LOG")")"
         exit 1
+
+    - name: Inject APK feed defaults
+      shell: bash
+      env:
+        DEVICE: xg-040g-md
+        WITH_FWUPDATE: 'no'
+      run: bash "$GITHUB_WORKSPACE/scripts/inject-fwupdate-defaults.sh"
 
     - name: Download package
       id: package
@@ -469,17 +490,44 @@ jobs:
       run: |
         cd openwrt/bin/targets/*/*
         rm -rf packages
+        # Release 附件名大小写不敏感，避免 sha256sums 与 SHA256SUMS 撞名 404
+        [ -f sha256sums ] && mv sha256sums sha256sums.openwrt.txt
         echo "FIRMWARE=$PWD" >> $GITHUB_ENV
+
+    - name: Build userspace APK feed
+      id: apk_feed
+      shell: bash
+      if: github.event.inputs.skip_verify != 'yes' && steps.compile.outcome == 'success' && !cancelled() && steps.verify.outcome == 'success'
+      env:
+        DEVICE: xg-040g-md
+        FEED_OUT: ${{ runner.temp }}/ponwrt-apk-feed
+      run: bash "$GITHUB_WORKSPACE/scripts/build-apk-feed.sh"
+
+    - name: Write base manifest
+      if: steps.apk_feed.outcome == 'success' && !cancelled()
+      shell: bash
+      env:
+        DEVICE: xg-040g-md
+        FEED_OUT: ${{ runner.temp }}/ponwrt-apk-feed
+      run: bash "$GITHUB_WORKSPACE/scripts/write-base-manifest.sh"
+
+    - name: Publish APK feed to GitHub Pages
+      if: steps.apk_feed.outcome == 'success' && !cancelled()
+      shell: bash
+      env:
+        DEVICE: xg-040g-md
+        FEED_OUT: ${{ runner.temp }}/ponwrt-apk-feed
+      run: bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
 
     - name: Upload firmware directory
       uses: actions/upload-artifact@v5
-      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled() && (github.event.inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      if: env.UPLOAD_FIRMWARE == 'true' && github.event.inputs.skip_verify != 'yes' && !cancelled() && steps.verify.outcome == 'success'
       with:
         name: PonWrt_firmware_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
         path: ${{ env.FIRMWARE }}
 
     - name: Create release
-      if: github.event.inputs.release == 'yes' && !cancelled() && (github.event.inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      if: github.event.inputs.release == 'yes' && github.event.inputs.skip_verify != 'yes' && !cancelled() && steps.verify.outcome == 'success'
       uses: softprops/action-gh-release@v2
       with:
         tag_name: PonWrt_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
@@ -487,10 +535,16 @@ jobs:
         body: |
           PonWrt 云编译固件 - Nokia XG-040G-MD (UBI)
           源码: pbs05/ponwrt @ ${{ env.SOURCE_REF }}
-          feeds: 固定到与源码同期的提交 (明细见产物内 build-info.txt)
+          feeds: 默认跟随上游 HEAD (明细见产物内 build-info.txt)
           编译时间: ${{ env.FILE_DATE }}
           含完整 PON 光口支持 (XG-PON)
           已通过产物校验: profile ${{ env.EXPECT_PROFILE }} / 板名 ${{ env.EXPECT_BOARD }}
+
+          ## 用户态 APK 源
+          `https://kikoch.github.io/Openwrt-Actions/packages/xg-040g-md/packages.adb`
+          与固件同签名（公钥随固件编入 `/etc/apk/keys/public-key.pem`），
+          `apk update && apk upgrade` 即可跟上游最新，无需 sysupgrade 重启。
+          PonWrt 上游无 fwupdate，内核/平台变更时仍需 sysupgrade 整包升级。
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -502,11 +556,24 @@ jobs:
         retain_days: 7
         keep_minimum_runs: 3
 
-    - name: Remove old Releases
-      uses: dev-drprasad/delete-older-releases@v0.3.4
+    - name: Prune old Releases (PonWrt only)
+      # 全仓库 keep_latest 会误删 ZWRT 三线 Release，改按 PonWrt_ 前缀各保留最近 5 条
       if: github.event.inputs.release == 'yes' && !cancelled()
-      with:
-        keep_latest: 3
-        delete_tags: true
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        gh release list --repo "${GITHUB_REPOSITORY}" --limit 1000 --json tagName,createdAt \
+          | python3 -c '
+        import json, sys
+        rows = [r for r in json.load(sys.stdin) if r["tagName"].startswith("PonWrt_")]
+        rows.sort(key=lambda r: r["createdAt"], reverse=True)
+        for r in rows[5:]:
+            print(r["tagName"])
+        ' > /tmp/old-tags.txt
+        while IFS= read -r tag; do
+          [ -z "$tag" ] && continue
+          echo "删除旧 Release: $tag"
+          gh release delete "$tag" --repo "${GITHUB_REPOSITORY}" -y --cleanup-tag || true
+        done < /tmp/old-tags.txt

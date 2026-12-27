@@ -54,7 +54,7 @@ jobs:
     uses: ./.github/workflows/_zwrt-build.yml
     with:
       device: f7005mv3
-      repo_ref: 78e5fc46621810b202eeb6c47ecd5113c77684b6
+      repo_ref: b3bbdd69ff3f9d1de95e8ab4d20d217a054fbe67
       config_file: configs/zwrt-f7005mv3/zwrt-f7005mv3-extra.config
       required_pkgs: configs/zwrt-f7005mv3/zwrt-f7005mv3-required-packages.txt
       source_ref: ${{ github.event.inputs.source_ref || '' }}

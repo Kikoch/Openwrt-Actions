@@ -51,6 +51,7 @@ jobs:
         sudo mkdir -p /workdir
         sudo chown $USER:$GROUPS /workdir
     - name: Clone ZWRT source code (pinned)
+      id: clone
       working-directory: /workdir
       run: |
         df -hT $PWD
@@ -61,7 +62,9 @@ jobs:
         cd openwrt
         git checkout -q $REF
         # 记下实际 commit：source_ref 输入可能传分支名，事后要能对账
-        echo "SOURCE_REF=$(git rev-parse HEAD)" >> $GITHUB_ENV
+        REV="$(git rev-parse HEAD)"
+        echo "SOURCE_REF=$REV" >> $GITHUB_ENV
+        echo "source_ref=$REV" >> "$GITHUB_OUTPUT"
         ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
     - name: Install stable APK signing key
       shell: bash
@@ -132,15 +135,18 @@ jobs:
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/dl
-        key: zwrt-dl-${{ inputs.repo_ref }}-${{ inputs.device }}
+        key: zwrt-dl-${{ steps.clone.outputs.source_ref }}-${{ inputs.device }}
         restore-keys: |
+          zwrt-dl-${{ inputs.device }}-
           zwrt-dl-
     - name: Cache ccache
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/.ccache
-        key: zwrt-ccache-${{ inputs.repo_ref }}-${{ inputs.device }}-${{ hashFiles(inputs.config_file) }}
-        restore-keys: zwrt-ccache-${{ inputs.repo_ref }}-${{ inputs.device }}-
+        key: zwrt-ccache-${{ steps.clone.outputs.source_ref }}-${{ inputs.device }}-${{ hashFiles(inputs.config_file) }}
+        restore-keys: |
+          zwrt-ccache-${{ inputs.device }}-
+          zwrt-ccache-
     - name: Load feeds
       run: |
         # ZWRT 的 feeds.conf.default 已用 ^<sha> 钉死 4 个 feed（packages /
@@ -470,7 +476,7 @@ jobs:
     - name: Build kmod APK feed
       id: kmod_feed
       shell: bash
-      if: inputs.all_kmods == 'yes' && steps.compile.outcome == 'success' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      if: inputs.all_kmods == 'yes' && inputs.skip_verify != 'yes' && steps.compile.outcome == 'success' && !cancelled() && steps.verify.outcome == 'success'
       run: |
         set -euo pipefail
         export KMOD_FEED_OUT="$RUNNER_TEMP/zwrt-kmod-feed"
@@ -496,25 +502,29 @@ jobs:
     - name: Prepare fwupdate release image
       id: prepare_release
       shell: bash
-      if: inputs.release != 'no' && steps.compile.outcome == 'success' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      if: inputs.release != 'no' && inputs.skip_verify != 'yes' && steps.compile.outcome == 'success' && !cancelled() && steps.verify.outcome == 'success'
       run: |
         set -euo pipefail
         bash "$GITHUB_WORKSPACE/scripts/prepare-fwupdate-release.sh"
     - name: Upload firmware directory
       uses: actions/upload-artifact@v5
-      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      if: env.UPLOAD_FIRMWARE == 'true' && inputs.skip_verify != 'yes' && !cancelled() && steps.verify.outcome == 'success'
       with:
         name: ZWRT_${{ inputs.device }}_firmware_${{ env.DEVICE_NAME }}_${{ env.FILE_DATE }}
         path: ${{ env.FIRMWARE }}
     - name: Build userspace APK feed
       id: apk_feed
       shell: bash
-      if: steps.compile.outcome == 'success' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      if: inputs.skip_verify != 'yes' && steps.compile.outcome == 'success' && !cancelled() && steps.verify.outcome == 'success'
       run: |
         set -euo pipefail
         export FEED_OUT="$RUNNER_TEMP/zwrt-apk-feed"
         echo "FEED_OUT=$FEED_OUT" >> "$GITHUB_ENV"
         bash "$GITHUB_WORKSPACE/scripts/build-apk-feed.sh"
+    - name: Write base manifest
+      if: steps.apk_feed.outcome == 'success' && !cancelled()
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/write-base-manifest.sh"
     - name: Publish APK feed to GitHub Pages
       id: apk_feed_publish
       shell: bash
@@ -523,7 +533,7 @@ jobs:
         set -euo pipefail
         bash "$GITHUB_WORKSPACE/scripts/publish-apk-feed.sh"
     - name: Create release
-      if: inputs.release != 'no' && !cancelled() && (inputs.skip_verify == 'yes' || steps.verify.outcome == 'success')
+      if: inputs.release != 'no' && inputs.skip_verify != 'yes' && steps.prepare_release.outcome == 'success' && !cancelled()
       uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ env.RELEASE_TAG }}
@@ -589,7 +599,7 @@ jobs:
       run: |
         set -euo pipefail
         PREFIX="ZWRT_${DEVICE}_"
-        gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName,createdAt \
+        gh release list --repo "${GITHUB_REPOSITORY}" --limit 1000 --json tagName,createdAt \
           | python3 -c '
         import json, sys
         prefix = "ZWRT_" + sys.argv[1] + "_"

@@ -1,52 +1,34 @@
-#=================================================
-# PonWrt 上游更新自动编译看门狗 (Nokia XG-040G-MD)
+# PonWrt 上游更新看门狗（内核/组件分流，2026-12-27 重构）
 #
-# 职责:
-#   1. 每 6 小时检查 pbs05/ponwrt master HEAD
-#   2. 与 refs/ponwrt.last-built-ref 里的 pin 比对（2026-12-19 外置，见下）
-#   3. 有变化 -> 更新 pin 文件 + 提交 [skip ci] + 触发构建
-#   4. 未变化 -> 什么都不做 (省 CI 配额)
+# 每 6 小时检查 pbs05/ponwrt master HEAD，与 refs/ponwrt.last-built-ref 比对：
+#   - 命中内核/平台路径 -> 抬 pin 并派发基础固件构建（sysupgrade 整包升级）
+#   - 仅用户态变更     -> 不编固件，派发 daily-ponwrt-packages.yml 输出组件 APK
+#   - force=yes        -> 无条件构建一次基础固件
 #
-# 2026-12-19 修复（此前 20/20 全失败）：
-#   旧实现把新 pin 写回 .github/workflows/build-ponwrt-xg040g.yml，而 GitHub
-#   禁止 GITHUB_TOKEN 自举 workflow 文件写权限（无 workflows scope），push 被拒，
-#   看门狗每 6h 必失败、pin 从 2026-11-08 起冻结。现改为只写普通文本文件
-#   refs/ponwrt.last-built-ref（contents: write 足够），build 线从该文件读 pin。
-#   与 auto-track-zwrt-upstream.yml 写 refs/zwrt-next.last-built-ref 是同一模式。
-#
-# 手动运行 (Actions 页面 Run workflow):
-#   force=no  -> 仅在上游有更新时构建 (等同定时)
-#   force=yes -> 无条件构建一次 (验证链路 / 需要新产物时用)
-#
-# 依赖 build-ponwrt-xg040g.yml 的触发守卫允许 dispatch 事件:
-#   看门狗用 GITHUB_TOKEN 触发, sender 是 github-actions[bot] 而非 owner,
-#   旧守卫 (sender == owner) 会把构建判掉 -> 已放宽为只对 push 事件校验 owner。
-#=================================================
+# pin 外置到普通文本文件 refs/ponwrt.last-built-ref（GITHUB_TOKEN 无 workflows scope，
+# 不能写 workflow 文件；2026-12-19 修复 20/20 失败的根因）。
+# 仅在派发成功后推进 pin，避免派发失败静默丢构建。
 name: Auto-build PonWrt on upstream update
 
 on:
   schedule:
-    # 每 6 小时一次, 分钟错开到 17, 避开 GitHub 整点调度高峰
     # 00:17 / 06:17 / 12:17 / 18:17 UTC = 08:17 / 14:17 / 20:17 / 02:17 北京时间
     - cron: '17 */6 * * *'
   workflow_dispatch:
     inputs:
       force:
-        description: "上游未变也强制构建 (yes/no)"
+        description: "上游未变也强制构建基础固件 (yes/no)"
         required: false
         default: "no"
         type: choice
-        options:
-          - "no"
-          - "yes"
+        options: ["no", "yes"]
 
 permissions:
-  contents: write   # 只写 refs/ponwrt.last-built-ref，不需要 workflows scope
-  actions: write    # gh workflow run 触发构建
+  contents: write
+  actions: write
 
 concurrency:
   group: ponwrt-autobuild
-  # 看门狗很轻 (秒级), 但别和上一次撞车
   cancel-in-progress: false
 
 jobs:
@@ -58,17 +40,13 @@ jobs:
 
       - name: Resolve upstream HEAD and current pin
         id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           UP="$(git ls-remote https://github.com/pbs05/ponwrt HEAD | awk '{print $1}')"
           CUR="$(tr -d '[:space:]' < refs/ponwrt.last-built-ref 2>/dev/null || true)"
-          if [ -z "$UP" ]; then
-            echo "::error::无法读取 pbs05/ponwrt HEAD (git ls-remote 失败或仓库不存在)"
-            exit 1
-          fi
-          if [ -z "$CUR" ]; then
-            echo "::error::无法从 refs/ponwrt.last-built-ref 读取 pin"
-            exit 1
-          fi
+          [ -n "$UP" ] || { echo "::error::无法读取 pbs05/ponwrt HEAD" >&2; exit 1; }
+          [ -n "$CUR" ] || { echo "::error::refs/ponwrt.last-built-ref 为空" >&2; exit 1; }
           echo "upstream=$UP" >> "$GITHUB_OUTPUT"
           echo "current=$CUR" >> "$GITHUB_OUTPUT"
           echo "上游 HEAD : $UP"
@@ -79,45 +57,63 @@ jobs:
         run: |
           if [ "${{ steps.resolve.outputs.upstream }}" != "${{ steps.resolve.outputs.current }}" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "上游有更新 -> 更新 pin 并构建"
+            echo "上游有更新 -> 判定变更类型"
           elif [ "${{ github.event.inputs.force }}" = "yes" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "force=yes -> 无条件构建"
+            echo "force=yes -> 无条件构建基础固件"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "上游未变, 跳过 (不消耗 3.5h 构建配额)"
+            echo "上游未变, 跳过"
           fi
 
-      - name: Bump pin and commit
+      - name: Classify delta
+        id: classify
+        if: steps.decide.outputs.changed == 'true' && github.event.inputs.force != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REPO: pbs05/ponwrt
+          BASE_REF: ${{ steps.resolve.outputs.current }}
+          HEAD_REF: ${{ steps.resolve.outputs.upstream }}
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/check-kernel-delta.sh"
+
+      - name: Trigger build or APK feed
+        id: dispatch
         if: steps.decide.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UP: ${{ steps.resolve.outputs.upstream }}
+          KERNEL_CHANGED: ${{ steps.classify.outputs.KERNEL_CHANGED }}
         run: |
-          UP="${{ steps.resolve.outputs.upstream }}"
-          # 只写普通文本文件，不碰 .github/workflows/*.yml
-          # （GitHub 禁止 GITHUB_TOKEN 自举 workflow 文件写权限，旧实现 20/20 失败）
+          set -euo pipefail
+          if [ "$KERNEL_CHANGED" = "no" ] && [ "${{ github.event.inputs.force }}" != "yes" ]; then
+            gh workflow run daily-ponwrt-packages.yml \
+              --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
+              -f upstream_ref="$UP"
+            echo "仅用户态变更 -> 已派发 daily-ponwrt-packages.yml"
+          else
+            gh workflow run build-ponwrt-xg040g.yml \
+              --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
+              -f source_ref="$UP"
+            echo "内核/平台变更或 force=yes -> 已派发 build-ponwrt-xg040g.yml"
+          fi
+
+      - name: Bump pin (only after dispatch succeeded)
+        if: steps.decide.outputs.changed == 'true' && steps.dispatch.outcome == 'success'
+        env:
+          UP: ${{ steps.resolve.outputs.upstream }}
+        run: |
           printf '%s\n' "$UP" > refs/ponwrt.last-built-ref
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add refs/ponwrt.last-built-ref
           if git diff --cached --quiet; then
-            echo "pin 未变 (force 场景), 无需提交"
+            echo "pin 未变, 无需提交"
             exit 0
           fi
           git commit -m "chore(ponwrt): auto-build ref pbs05/ponwrt@$UP [skip ci]"
-          # 推送竞态: 期间若有别的提交先进来, rebase 后重试一次
           if ! git push; then
-            echo "push 失败, 尝试 rebase 后重试"
             git pull --rebase --autostash
             git push
           fi
           echo "已提交并推送 pin: $UP"
-
-      - name: Trigger build
-        if: steps.decide.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh workflow run build-ponwrt-xg040g.yml \
-            --repo "${{ github.repository }}" \
-            --ref "${{ github.ref_name }}"
-          echo "已触发构建: build-ponwrt-xg040g.yml (ref=${{ github.ref_name }})"
-          echo "运行页: https://github.com/${{ github.repository }}/actions/workflows/build-ponwrt-xg040g.yml"

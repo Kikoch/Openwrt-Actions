@@ -141,9 +141,9 @@ jobs:
 
           ## 刷机
 
-          步骤见 [flash-guides 分支](https://github.com/Kikoch/Openwrt-Actions/blob/flash-guides/flash-guides/xg-040g-md.md)。
+          步骤见 [docs/flash-guides/xg-040g-md.md](https://github.com/Kikoch/Openwrt-Actions/blob/main/docs/flash-guides/xg-040g-md.md)。
           **务必先备份自己的 \`bosa\`/\`ri\`** —— 逐机唯一的光模块校准数据,
-          丢了不可重建, 不要用别人的备份覆盖(原厂备份见 \`xg-backup\` 分支)。
+          丢了不可重建, 不要用别人的备份覆盖。
 
           ## 来源
 

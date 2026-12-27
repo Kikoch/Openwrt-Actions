@@ -6,15 +6,30 @@
 基于 GitHub Actions 云编译固件（模板来自 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt)）。
 同一仓库维护**五条固件编译线**，产物层校验脚本按线隔离。
 
-设计原则：**源码定版、产物先校验后发布。** 编译成功不等于固件能用 —— `.config` 看着对，产物里可能根本没有目标设备的镜像。
+设计原则：**源码定版、产物先校验后发布；内核与组件分层升级。** 编译成功不等于固件能用 —— `.config` 看着对，产物里可能根本没有目标设备的镜像。
+
+## 分层升级模型（2026-12-27）
+
+| 层 | 内容 | 触发 | 设备侧动作 |
+|---|---|---|---|
+| 基础固件 | 内核 + 开机必需模块 + `fwupdate`（ZWRT）/ `luci-app-package-manager`（PonWrt）+ 稳定 APK 签名公钥 | 上游变更命中 `target/linux/`、`include/version.mk`、`include/kernel*`、`package/kernel/`、`toolchain/`、`rules.mk` 等内核/平台路径 | `fwupdate upgrade` 或 sysupgrade 整包升级（会重启） |
+| 组件 APK | 纯用户态 APK，同签名、过滤所有 `kmod-*`/`kernel` 依赖 | 上游变更只涉及用户态包/feeds；每日 04:10（ZWRT）/ 04:15（PonWrt）北京时间 | `apk update && apk upgrade`，不重启、不刷机 |
+
+底座记录：`gh-pages:base/<device>.json` 保存每台设备基础固件实际使用的 `base_ref`、`kernel_release`、`libc_version`。
+日更组件 APK 构建 checkout 到该 `base_ref`（保证 kernel/toolchain/libc 与设备一致），再刷新 feeds 并同步上游 `BASE..HEAD` 的用户态 `package/` 变更，
+因此 APK 依赖链始终兼容设备已装内核。内核变更时基础固件先升级并刷新底座，后续日更自动切到新底座。
+
+> 关键边界：APK 不能升级 kernel 本体，也不能安装跨 vermagic 的 `kmod-*`。`fwupdate` / `luci-app-fwupdate`
+> 是 `fxfall/ZWRT` 自研包，原生 OpenWrt 无等价物（原生 `owut`/attendedsysupgrade 需要自建 sysupgrade server）。
+> PonWrt 上游无 `fwupdate`，XG-040G-MD 整包升级仍走 sysupgrade。
 
 ## 编译线
 
 | # | Workflow | 设备 / SoC | 源码 | 状态 |
 |---|----------|-----------|------|------|
-| 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [pbs05/ponwrt](https://github.com/pbs05/ponwrt)，`REPO_REF` 由看门狗跟随 master HEAD 自动抬升（当前 `d9dd3a49f7`） | 主力，保留 XG-PON 光口 |
+| 1 | `build-ponwrt-xg040g.yml` | Nokia XG-040G-MD (UBI) / Airoha AN7581 | [pbs05/ponwrt](https://github.com/pbs05/ponwrt)，`REPO_REF` 由看门狗跟随 master HEAD 自动抬升（当前 `c2dec6dfb8`） | 主力，保留 XG-PON 光口 |
 | 2 | `build-immortalwrt-cudy-tr3000.yml` | Cudy TR3000 / MT7981B | ImmortalWrt 稳定分支（自动探测 + 增量编译） | 日常使用，含 QModem 套件 |
-| 3 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT) `next`；wrapper 默认 pin `18b484bb`（与 AV5 同步，2026-12-19 追新），日常由 auto-track 每日派发 `source_ref` 覆盖 | 含 zram / NPU-SQM；Wi-Fi 走原生 mt76；FTTR 下行接线由上游 DTS（78e5fc46 起）原生提供，本地 patch 已删；2026-12-19 起构建回到 **main**（旧 `verify-192-upstream` 分支已冻结）|
+| 3 | `build-zwrt-g7615v2.yml` | ZTE ZXHN G7615V2 / ZX279133（联通 FTTR 主网关） | [fxfall/ZWRT](https://github.com/fxfall/ZWRT) `next`；wrapper 默认 pin `b3bbdd69`（三线统一，含 `#274` ALL_KMODS 修复）；日常由 auto-track 按内核/组件分流派发 | 含 zram / NPU-SQM；Wi-Fi 走原生 mt76；FTTR 下行接线由上游 DTS 原生提供，本地 patch 已删；网关现装 `kmod-bonding` / `kmod-leds-pwm` 已补入 |
 | 4 | `build-zwrt-f7005mv3.yml` | ZTE ZXHN F7005MV3（机型） / ZX279133（10G-EPON/XG-PON ONU） | 同上 `next` | 与线 3 **软件包集合除 Wi-Fi 外完全一致**；本机 `wifi=0` 无射频、无 wlan 分区 ⇒ **不带任何 Wi-Fi 组件**（反向断言）；分区布局不同（kernel 16M@`0x700000` + ubi 233M@`0x1700000`）；首刷走 `tftpboot` |
 | 5 | `build-zwrt-g7615av5.yml` | ZTE ZXHN G7615AV5 / ZX279133（联通 FTTR 主网关） | 同上 `next` | 配置已固化为 VM 实战完整 `.config`（353 包，**不含 design 主题**，默认 bootstrap）；板级 `DEVICE_PACKAGES` 自带 `zte-fttrd` + `luci-app-zte-fttr`；首刷串口 `loady`（initramfs.itb 必需）|
 
@@ -25,7 +40,7 @@
 > | 能力 | 包名 | G7615V2（线 3） | F7005MV3（机型）（线 4） | G7615AV5（线 5） |
 > |------|------|----------------:|-----------------:|-----------------:|
 > | Mesh 控制器 | `zte-meshd 2.2.0` + `luci-app-zte-mesh` | ✅ 选入（profile 无，extra.config 显式诉求） | ✅ 选入（纯 ONU、无射频，运行时默认 disabled `enabled '0'`） | ✅ profile 自带（上游 DEVICE_PACKAGES） |
-> | FTTR 下联 OLT | `zte-fttrd 1.0.0` + `luci-app-zte-fttr` | ⚠️ **两条 ref 结论相反、尚未统一**：main 线的脚本对 V2 做反向断言（DTS 不得出现 FTTR 节点、`.config` 不得 `=y`）；verify-192-upstream 分支的线 3 则注入 §7 DTS 接线并选入这两个包（只装不启）。详见「已知偏差与待统一项」 | ❌ 无 companion 下联节点（纯 ONU） | ✅ 原生（board.mk DEVICE_PACKAGES 自带，依赖 DT `zte,companion-fttr`） |
+> | FTTR 下联 OLT | `zte-fttrd 1.0.0` + `luci-app-zte-fttr` | ✅ 上游 78e5fc46 起 DTS 原生接线，`verify-zwrt-g7615v2.sh` §2c 正向断言 | ❌ 无 companion 下联节点（纯 ONU） | ✅ 原生（board.mk DEVICE_PACKAGES 自带，依赖 DT `zte,companion-fttr`） |
 > 
 > mesh 两个包会由三条线各自在 `rm -rf packages` 之前单独收集，打成 `ZWRT_<设备>_mesh_apk_<profile>_<时间>` artifact
 > （纯用户态、无 kmod，可 `apk add` 装到不重刷的机器）。V2 分支线把 FTTR 的 apk（`zte-fttrd` / `luci-app-zte-fttr`）与硬依赖 `kmod-i2c-gpio` 一并放进 `ZWRT_G7615V2_mesh_fttr_apk_*`。
@@ -49,8 +64,8 @@
   - `patches/airoha-kernel/947-01/02`：AN7581 QDMA SRAM 拥塞剖面（修 lan2/lan3 卡 300–500M，上游 PR #64）
   - 手动 dispatch 用 `mbi_fix=no` / `sram_fix=no` 分别关掉。不再自创补丁；CVE-2026-98432 的本地回移补丁已随内核 6.18.60 删除，不要回加。
 - **feeds**: 默认跟随源码自带的 `feeds.conf.default`（等同官方 CI）；`pin_feeds=yes` 才用 `configs/ponwrt/ponwrt-feeds.conf` 钉旧提交。钉旧 feeds 撞过上游组 ID，别「pin 不动只重编」造成混血。
-- **自动编译**: `auto-build-ponwrt.yml` 每 6 小时比对上游 HEAD，有更新才抬 pin 并触发构建；`force=yes` 可无条件构建一次。
-- **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`release`
+- **自动编译**: `auto-build-ponwrt.yml` 每 6 小时比对上游 HEAD；内核/平台变则抬 pin 并编基础固件，仅用户态变则派发 `daily-ponwrt-packages.yml` 输出组件 APK；`force=yes` 可无条件构建基础固件。
+- **手动参数**: `source_ref`、`pin_feeds`、`skip_verify`、`mbi_fix`、`sram_fix`、`release`（默认 `yes`）
 - **已验证**: XG-PON 光口、2.5G LAN（EN8811H）、PPPoE、低内存更新方案（`openclash_lowmem_update.sh`，每日 03:00 停服更新）
 
 ### 2. Build ImmortalWrt Cudy TR3000
@@ -114,9 +129,11 @@
   `Kikoch/Openwrt-Actions`、`device_match` 固化为板名下划线形式；LuCI「系统 → 固件升级」
   或 `fwupdate check / download / upgrade` 即可升级。
 - **用户态 APK 源**：`https://kikoch.github.io/Openwrt-Actions/packages/<device>/packages.adb`
-  （`gh-pages` 分支）。只收录本次编译产生的、依赖中不含 `kmod-*` / `kernel` 的用户态 APK，
-  剔除 `base-files`/`libc`/`libgcc`/`kernel` 核心包；默认 `=m` 扩展包包括
-  `luci-app-zte-ops`、`luci-app-zte-ip6-mtu`、`luci-app-flowproxy` 及中文 i18n。
+  （`gh-pages` 分支，XG-040G-MD 为 `packages/xg-040g-md/`）。只收录依赖中不含
+  `kmod-*` / `kernel` 的用户态 APK，剔除 `base-files`/`libc`/`libgcc`/`kernel` 核心包；
+  ZWRT 默认 `=m` 扩展包包括 `luci-app-zte-ops`、`luci-app-zte-ip6-mtu`、`luci-app-flowproxy` 及中文 i18n。
+  按天日更工作流（`daily-zwrt-packages.yml` / `daily-ponwrt-packages.yml`）以 `base/<device>.json`
+  的 `base_ref` 为底座，只刷新 feeds 与上游用户态 `package/` 变更，设备 `apk upgrade` 即可。
 - **签名锚**：APK 私钥固定存于仓库 Secret `APK_SIGNING_KEY`，公钥在
   `configs/apk/public-key.pem` 并随每次固件编入设备 `/etc/apk/keys/public-key.pem`。
   因此跨版本固件与 APK feed 始终同签名，可直接 `apk update && apk add/upgrade <包名>`，
@@ -132,9 +149,9 @@
 
 ## 可复现性
 
-- **源码定版**: `build-ponwrt-xg040g.yml` 的 `REPO_REF` 固定 commit，手动 `source_ref` 可覆盖；看门狗抬 pin 时会同步提交并触发构建
+- **源码定版**: `refs/ponwrt.last-built-ref`（PonWrt）与 `refs/zwrt-next.last-built-ref`（ZWRT）记录已派发的上游 commit；三条 ZWRT wrapper 的默认 pin 统一 `b3bbdd69`，手动 `source_ref` 可覆盖
 - **feeds**: 默认不钉版本（跟随上游）；需要复现旧构建时显式 `pin_feeds=yes`，并同步确认 `configs/ponwrt/ponwrt-feeds.conf` 的 7 个 feed 提交与源码同期
-- **dl/ 缓存**: 按 feeds + 配置哈希缓存 `dl/`，重复构建省掉数 GB 重复下载
+- **dl/ / ccache 缓存**: 按实际 `SOURCE_REF` + 设备 + 配置哈希分 key；日更组件 APK 另按 `base_ref` 独立缓存，同一底座连续多天复用
 - **旧记录清理**: 自动删除 7 天前 / 超出 3 条的 workflow runs；ZWRT 三线的 Release 按设备 tag 前缀各保留最近 5 个
 
 ## 仓库结构
@@ -147,7 +164,9 @@
 │   ├── build-zwrt-g7615v2.yml             # 线 3: ZWRT ZXHN G7615V2 (ZX279133)
 │   ├── build-zwrt-f7005mv3.yml            # 线 4: ZWRT ZXHN F7005MV3（机型） (ZX279133, 包集合同线 3 但无 Wi-Fi)
 │   ├── build-zwrt-g7615av5.yml            # 线 5: ZWRT ZXHN G7615AV5 (ZX279133, 原生 mt76 / FTTR)
-│   ├── auto-track-zwrt-upstream.yml        # 线 3/4/5 共用: ZWRT next 上游看门狗 (每日 1 次, 三路派发)
+│   ├── auto-track-zwrt-upstream.yml        # ZWRT next 上游看门狗 (内核/组件分流, 先派发后推进基线)
+│   ├── daily-zwrt-packages.yml             # ZWRT 三设备按天组件 APK 日更 (底座 = base/<device>.json)
+│   ├── daily-ponwrt-packages.yml           # PonWrt XG-040G-MD 按天组件 APK 日更
 │   └── publish-artifacts-to-release.yml   # 手动发布产物到 Release
 │   └── _zwrt-build.yml                    # 线 3/4/5 共用构建骨架 (workflow_call, 不进任何 paths)
 ├── scripts/
@@ -159,7 +178,10 @@
 │   ├── board-patch-g7615v2.sh             # 线 3 board patch (从 workflow 提取, 162 行)
 │   ├── board-patch-g7615av5.sh            # 线 5 board patch (27 行)
 │   ├── apply-pon-driver-patches.sh        # feeds install 后注入 949 补丁
-│   ├── inject-fwupdate-defaults.sh        # 注入 fwupdate / apk 源首次启动默认值
+│   ├── inject-fwupdate-defaults.sh        # 注入 APK 签名公钥 / apk 源 / (可选) fwupdate 默认值
+│   ├── check-kernel-delta.sh              # 上游 BASE..HEAD 内核/平台路径变更判定
+│   ├── sync-upstream-userspace.sh         # 在底座源码树上仅同步上游用户态 package/ 变更
+│   ├── write-base-manifest.sh             # 写出 gh-pages:base/<device>.json 底座信息
 │   ├── prepare-fwupdate-release.sh        # 生成 fwupdate 兼容 .bin 与 Release tag
 │   ├── build-apk-feed.sh                  # 抽取纯用户态 APK 并生成同签名 packages.adb
 │   ├── publish-apk-feed.sh                # 推送 packages/<device>/ 到 gh-pages
@@ -168,6 +190,8 @@
 ├── patches/
 │   ├── airoha-kernel/947-01, 947-02       # QDMA SRAM 拥塞剖面
 │   └── airoha-xpon/949-*                 # MBI RX 溢出复位
+├── docs/
+│   └── flash-guides/                      # 刷机 / 救砖手册 (原 flash-guides 孤立分支迁入)
 ├── configs/
 │   ├── ponwrt/                            # extra.config / required-packages.txt / feeds.conf / diy-part1,2.sh
 │   ├── cudy-tr3000/                       # extra.config / required-packages.txt / diy-part2.sh
@@ -176,15 +200,14 @@
 │   ├── zwrt-g7615av5/                     # extra.config (VM 实战 353 包固化) / required-packages.txt
 │   └── apk/                                # public-key.pem（与 Secret APK_SIGNING_KEY 配对）
 ├── refs/
-│   ├── ponwrt.last-built-ref              # PonWrt pin 唯一真相源 (看门狗每 6h 写, 2026-12-19 外置)
-│   ├── refs/zwrt-next.last-built-ref           # ZWRT next 权威基线 (线 3/4/5 共用, 自动回写)
-│   ├── refs/g7615v2.last-built-ref             # 旧基线, 已冻结 (仅历史 run 对账)
-│   └── refs/cudy-tr3000.last-built-ref         # 已编译的上游版本 (自动回写)
+│   ├── ponwrt.last-built-ref              # PonWrt pin 唯一真相源 (看门狗派发成功后回写)
+│   ├── zwrt-next.last-built-ref           # ZWRT next 权威基线 (三设备共用, 派发成功后回写)
+│   └── cudy-tr3000.last-built-ref         # 已编译的上游版本 (自动回写)
 ├── README.md
 └── LICENSE
 ```
 
-> 根目录只保留 `README.md` / `LICENSE` / `configs/` / `refs/` / `scripts/` / `patches/` / `.github/`。
+> 根目录只保留 `README.md` / `LICENSE` / `configs/` / `refs/` / `scripts/` / `patches/` / `docs/` / `.github/`。
 > 配置按设备分组，pin 集中在 `refs/`。workflow 的 `push.paths` 与引用路径已同步。
 
 ## 分支
@@ -192,22 +215,19 @@
 | 分支 | 状态 | 内容 |
 |---|---|---|
 | `main` | **活跃** | 云编译配置、workflow、产物校验脚本（就是这里） |
-| [`gh-pages`](https://github.com/Kikoch/Openwrt-Actions/tree/gh-pages) | **活跃** | ZWRT 用户态 APK 源 `packages/<device>/packages.adb`、可选专属 kmod 源 `kmod/<device>/packages.adb` + 签名公钥 |
-| [`flash-guides`](https://github.com/Kikoch/Openwrt-Actions/tree/flash-guides) | 冻结·内容分支 | 刷机 / 救砖手册（孤立分支） |
-| [`xg-backup`](https://github.com/Kikoch/Openwrt-Actions/tree/xg-backup) | 冻结·内容分支 | Nokia XG 系列原厂分区备份 mtd0-16，643 MB（孤立分支） |
-| `verify-192-upstream` | **2026-12-19 冻结·过时** | V2 的旧适配线（pin `c1c3b86b`，12-14）。main 早在 12-15 就抬到 78e5fc46 并删除本地 FTTR DTS patch，**分支反而更旧**。auto-track 已改回派发 main，不要再从此分支取文件 |
-| `usb-fix-1c5bb77` | 遗留·待清理 | 一次性 USB 修复实验分支（孤立分支） |
-| `work/actions-feeds-mbi-rootfs` | 遗留·待清理 | feeds/MBI/rootfs 实验分支（孤立分支） |
+| [`gh-pages`](https://github.com/Kikoch/Openwrt-Actions/tree/gh-pages) | **活跃** | ZWRT / PonWrt 用户态 APK 源 `packages/<device>/packages.adb`、底座清单 `base/<device>.json`、可选专属 kmod 源 `kmod/<device>/packages.adb` + 签名公钥 |
 
-除 main 外的 5 个分支**全部是孤立分支**（无共同祖先），不能 `git merge` 回 main；
-单独 clone 也不会拉下 `xg-backup` 的 643 MB。遗留分支保留待用户决定是否删除。
+2026-12-27 已删除 5 个孤立分支（`flash-guides`、`xg-backup`、`verify-192-upstream`、
+`usb-fix-1c5bb77`、`work/actions-feeds-mbi-rootfs`），并删除冻结的 `refs/g7615v2.last-built-ref`。
+刷机文档已迁入 [`docs/flash-guides/`](docs/flash-guides/)；原厂分区备份不再随仓库分发，务必用设备自身备份。
 
 ## 使用说明
 
 1. 改对应的 `.config` 并 push 到 main → 自动触发（或在 Actions 页手动 Run workflow）
 2. 编译约 1.5~2.5 小时（命中 `dl/` 缓存会更快）
 3. 产物校验通过后，在 run 页底部 **Artifacts** 下载固件目录
-4. ZWRT 三线校验通过后默认自动发布 Release（含 fwupdate `.bin`），并同步更新 `gh-pages` 的用户态 APK 源；`release: no` 可只出 artifact。需要全部内核模块时，Run workflow 选 `all_kmods=yes` 额外发布同签名 kmod 源
+4. ZWRT 三线 + PonWrt 校验通过后默认自动发布 Release（ZWRT 含 fwupdate `.bin`），同步更新 `gh-pages` 的用户态 APK 源与 `base/<device>.json`；`release: no` 可只出 artifact。需要全部内核模块时，手动 Run ZWRT workflow 选 `all_kmods=yes` 额外发布同签名 kmod 源（**不进自动追新**）
+5. 日常组件升级：设备执行 `apk update && apk upgrade`；仅当上游内核/平台变更时才会出现新基础固件，此时 ZWRT 三设备用 `fwupdate upgrade`，XG-040G-MD 用 sysupgrade
 
 ## 已知偏差与待统一项
 
@@ -228,12 +248,11 @@
 
 ## 刷机指南
 
-刷机 / 救砖手册在 **[`flash-guides` 分支](https://github.com/Kikoch/Openwrt-Actions/tree/flash-guides)**：
+刷机 / 救砖手册在 **[`docs/flash-guides/`](docs/flash-guides/)**：
 
-- [Nokia XG-040G-MD (UBI)](https://github.com/Kikoch/Openwrt-Actions/blob/flash-guides/flash-guides/xg-040g-md.md) — 网页 U-Boot 救砖、首次迁移串口步骤、`bosa`/`ri` 备份警示（参考 [Loong1996 恢复指南](https://loong1996.github.io/ImmortalWrt-Airoha/recovery-guide.html)）
-- [Cudy TR3000](https://github.com/Kikoch/Openwrt-Actions/blob/flash-guides/flash-guides/cudy-tr3000.md) — 三种 profile 与设备状态对应表、原厂→OpenWrt 迁移、救砖
+- [Nokia XG-040G-MD (UBI)](docs/flash-guides/xg-040g-md.md) — 网页 U-Boot 救砖、首次迁移串口步骤、`bosa`/`ri` 备份警示（参考 [Loong1996 恢复指南](https://loong1996.github.io/ImmortalWrt-Airoha/recovery-guide.html)）
+- [Cudy TR3000](docs/flash-guides/cudy-tr3000.md) — 三种 profile 与设备状态对应表、原厂→OpenWrt 迁移、救砖
 
-原厂分区备份在 **[`xg-backup` 分支](https://github.com/Kikoch/Openwrt-Actions/tree/xg-backup)**（643 MB，含 XG-040G-MD / 1G 版 / XG-140G-MD 的 mtd0-16）。
 
 **XG-040G-MD**: 刷机前备份 `bosa`、`ri` 两个 UBI 卷（光口校准与身份数据）。
 刷机前跑 `sysupgrade -T` 检查，失败不要强制升级。
@@ -243,8 +262,7 @@
 PonWrt 是用于研究和开发的开源光猫固件项目。
 
 刷写固件或修改 PON 相关配置存在风险，可能导致设备无法启动、配置或设备数据丢失、
-PON 无法注册等问题。操作前请务必备份原厂固件及设备相关数据（`xg-backup` 分支是
-本仓库自带的分区备份示例，不是你的设备数据）。
+PON 无法注册等问题。操作前请务必备份原厂固件及设备相关数据（逐机唯一的 `bosa` / `ri` 不可跨机恢复）。
 
 使用者应自行确保操作符合当地法律法规及运营商相关规定。请勿将本项目用于未经授权的
 网络接入、冒用或复制他人设备身份，或干扰运营商网络正常运行。
@@ -254,12 +272,12 @@ PON 无法注册等问题。操作前请务必备份原厂固件及设备相关�
 PON 驱动和 LuCI 页面存在，不代表一定能通过你的运营商 OLT 注册。使用设备自身的
 `bosa`/`ri`，并在设备上核对 PON 注册、OMCI/OAM、VLAN 与 PPPoE 状态。
 
-## 遗留待办（2026-12-19 重构后）
-- [ ] **必须验证**：reusable `_zwrt-build.yml` 抽取后尚未经真实 runner 编译。手动 dispatch 一条线（建议 G7615AV5，`source_ref` 留空）跑一次全流程，确认 22 步、device profile 推导、board patch 调用、verify 脚本名参数化、artifact/release 名都正确。跑通后再 dispatch 另外两条。
-- [ ] PonWrt 看门狗（外置 pin 后）首次上游更新时观察是否成功 push `refs/ponwrt.last-built-ref` 并触发构建；不再有 workflows 权限报错。
-- [ ] 遗留孤立分支 `usb-fix-1c5bb77` / `work/actions-feeds-mbi-rootfs` 待用户确认是否删除。
-- [ ] `verify-192-upstream` 分支已冻结（内容过时），待用户确认是否删除。
-- [ ] 仅 1 个 Release（2026-10-04），`publish-artifacts-to-release.yml` 3 次中 2 次失败——发布链待单独排查。
+## 遗留待办（2026-12-27 分层重构后）
+- [ ] 派发一次 ZWRT 基础固件构建 + 一次 `daily-zwrt-packages.yml`，验证 `base/<device>.json` 写出、公钥注入 `/etc/apk/keys/public-key.pem`、Release 与 APK feed 发布全链路
+- [ ] 派发一次 PonWrt 基础固件构建 + 一次 `daily-ponwrt-packages.yml`，验证 `packages/xg-040g-md/packages.adb` 同签名校验
+- [ ] 观察 `auto-track-zwrt-upstream.yml` / `auto-build-ponwrt.yml` 首次内核/组件分流是否符合预期（只出 APK 时不生成新固件）
+- [ ] 设备端实测 `apk update && apk upgrade`（须用户确认，当前未对设备做任何写操作）
+- [ ] `publish-artifacts-to-release.yml` 为历史手动兜底，与自动 Create release 功能重叠，后续可删除
 
 ## License
 
