@@ -162,7 +162,8 @@ jobs:
           > /tmp/feed-pins.txt
         while IFS=$'\t' read -r name url sha; do
           [ -z "${name:-}" ] && continue
-          repo="$(printf '%s' "$url" | sed -E 's#^https?://github\.com/([^/]+/[^/]+?)(\.git)?$#\1#')"
+          # ERE 无 +? 非贪婪，GNU sed 会保留 .git 导致 API 404；分两步剥离更稳
+          repo="$(printf '%s' "$url" | sed -E 's#^https?://github\.com/##; s#\.git$##')"
           if [ "$repo" = "$url" ]; then
             echo "  - feeds pin 校验跳过（非 GitHub URL）: $name $url^$sha"
             continue
