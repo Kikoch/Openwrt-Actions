@@ -1,0 +1,96 @@
+{
+  "apk_feed": "https://kikoch.github.io/PonWrt-Actions/packages/xg-040g-md/packages.adb",
+  "base_ref": "c2dec6dfb81255ba739eec13f186573318316fb8",
+  "core_libs": {
+    "libjson-c5": {
+      "provides": [
+        "libjson-c",
+        "libjson-c-any"
+      ],
+      "version": "0.19-r3"
+    },
+    "liblua5.1.5": {
+      "provides": [
+        "liblua",
+        "liblua-any"
+      ],
+      "version": "5.1.5-r11"
+    },
+    "libnl-tiny1": {
+      "provides": [
+        "libnl-tiny",
+        "libnl-tiny-any"
+      ],
+      "version": "2025.12.02~40493a65-r1"
+    },
+    "libopenssl-conf": {
+      "provides": [
+        "libopenssl-conf-any"
+      ],
+      "version": "3.5.10-r1"
+    },
+    "libopenssl-legacy": {
+      "provides": [
+        "libopenssl-legacy-any"
+      ],
+      "version": "3.5.10-r1"
+    },
+    "libopenssl3": {
+      "provides": [
+        "libopenssl",
+        "libopenssl-any"
+      ],
+      "version": "3.5.10-r1"
+    },
+    "libpcre2": {
+      "provides": [
+        "libpcre2-any"
+      ],
+      "version": "10.49-r2"
+    },
+    "libubox20261127": {
+      "provides": [
+        "libubox",
+        "libubox-any"
+      ],
+      "version": "2026.11.27~18441876-r1"
+    },
+    "libubus-lua": {
+      "provides": [
+        "libubus-lua-any"
+      ],
+      "version": "2026.11.23~faa929a7-r1"
+    },
+    "libubus20261123": {
+      "provides": [
+        "libubus",
+        "libubus-any"
+      ],
+      "version": "2026.11.23~faa929a7-r1"
+    },
+    "libuci20250120": {
+      "provides": [
+        "libuci",
+        "libuci-any"
+      ],
+      "version": "2026.03.12~74f6277a-r1"
+    },
+    "libustream-openssl20201210": {
+      "provides": [
+        "libustream-openssl",
+        "libustream-openssl-any"
+      ],
+      "version": "2026.03.01~99f1c0db-r1"
+    },
+    "zlib": {
+      "provides": [
+        "zlib-any"
+      ],
+      "version": "2.3.3-r2"
+    }
+  },
+  "device": "xg-040g-md",
+  "kernel_release": "6.18.67",
+  "libc_version": "unknown",
+  "revision": "r0+44554-c2dec6dfb8"
+}
