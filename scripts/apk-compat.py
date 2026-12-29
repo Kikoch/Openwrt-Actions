@@ -49,19 +49,31 @@ def dep_name(dep):
 
 
 def load_core_libs(manifest_path):
-    """返回 (base_libs: set[str], base_provides: set[str])；无清单时返回空集合。"""
+    """返回 (base_libs: set[str], base_sonames: set[str])；无清单时返回空集合。
+
+    注意：apk 索引的 provides 只含虚拟包名（如 libopenssl / libopenssl-any），
+    不含 so:* soname —— soname 由 apk 安装时扫描 ELF 动态段自动推导。
+    因此这里只从 provides 中筛出显式的 so:* 条目；没有时自动禁用 soname 比对，
+    避免把「虚拟 provides 不含 so:*」误判成「所有包 soname 漂移」。
+    """
     if not manifest_path:
         return set(), set()
     with open(manifest_path, encoding="utf-8") as f:
         data = json.load(f)
     libs = set()
-    provides = set()
+    sonames = set()
     for name, info in (data.get("core_libs") or {}).items():
         libs.add(name)
         libs.add(dep_name(name))
         if isinstance(info, dict):
-            provides.update(as_list(info.get("provides")))
-    return libs, provides
+            for p in as_list(info.get("provides")):
+                if p.startswith("so:"):
+                    sonames.add(p)
+                else:
+                    # 虚拟 provides（如 libopenssl / libubox / libustream-openssl）
+                    # 也要算作底座已装，否则依赖虚拟名的包会被 missing-base-lib 误杀。
+                    libs.add(dep_name(p))
+    return libs, sonames
 
 
 def extract_core_libs(index_path):
@@ -80,7 +92,7 @@ def extract_core_libs(index_path):
     return dict(sorted(core.items()))
 
 
-def classify_package(pkg, base_libs, base_provides):
+def classify_package(pkg, base_libs, base_sonames):
     """返回 (keep: bool, reason: str)。reason 为 'ok' 或剔除原因。"""
     name = pkg["name"]
     deps = as_list(pkg.get("depends"))
@@ -95,8 +107,8 @@ def classify_package(pkg, base_libs, base_provides):
         if KDEP.search(d):
             return False, "depends:" + d
 
-        # 共享库 soname 漂移：底座未提供该 so:*。仅在有底座清单时启用。
-        if base_provides and d.startswith("so:") and d not in base_provides:
+        # 共享库 soname 漂移：仅在底座清单显式给出 so:* 集合时启用。
+        if base_sonames and d.startswith("so:") and d not in base_sonames:
             return False, "soname-mismatch:" + d
 
         if PROTECTED_LIB.search(dep_name(d)):

@@ -52,12 +52,12 @@ spec.loader.exec_module(compat)
 
 data = json.load(open(idx_path))
 pkgs = data.get("packages", data) if isinstance(data, dict) else data
-base_libs, base_provides = compat.load_core_libs(manifest_path)
+base_libs, base_sonames = compat.load_core_libs(manifest_path)
 
 excluded = []
 keep = []
 for p in pkgs:
-    ok, why = compat.classify_package(p, base_libs, base_provides)
+    ok, why = compat.classify_package(p, base_libs, base_sonames)
     if not ok:
         excluded.append((p["name"], why))
         continue
@@ -66,6 +66,14 @@ for p in pkgs:
 with open(out_path, "w") as f:
     for name, why in excluded:
         f.write(f"{name}\t{why}\n")
+
+if not keep:
+    reasons = {}
+    for _, why in excluded:
+        key = why.split(":", 1)[0]
+        reasons[key] = reasons.get(key, 0) + 1
+    raise SystemExit(f"::error::兼容过滤后 0 个 APK（总 {len(pkgs)}），剔除原因分布: {reasons}；"
+                     f"请检查 base manifest core_libs")
 
 for fn in keep:
     if not os.path.isfile(os.path.join(dest, fn)):
@@ -99,9 +107,9 @@ spec.loader.exec_module(compat)
 data = json.load(open(final_path))
 pkgs = data.get("packages", data) if isinstance(data, dict) else data
 assert pkgs, "最终 APK 索引为空"
-base_libs, base_provides = compat.load_core_libs(manifest_path)
+base_libs, base_sonames = compat.load_core_libs(manifest_path)
 for p in pkgs:
-    ok, why = compat.classify_package(p, base_libs, base_provides)
+    ok, why = compat.classify_package(p, base_libs, base_sonames)
     assert ok, f"兼容性复核失败: {p['name']} -> {why}"
 print(f"最终索引校验通过: {len(pkgs)} 个兼容用户态 APK")
 PY
