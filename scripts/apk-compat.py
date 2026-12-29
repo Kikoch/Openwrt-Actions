@@ -31,6 +31,10 @@ PROTECTED_LIB = re.compile(
     r"libnl-tiny|liblua|libpcre2)"
 )
 
+# OpenWrt 基础固件必然内建、且不产出独立 APK 的最小运行库；
+# 旧版 base manifest 无 installed_packages 字段时用它兜底，避免误杀全量包。
+IMPLICIT_BASE_LIBS = {"libc", "libgcc", "libgcc-s1"}
+
 KDEP = re.compile(r"(^|[, ])(kmod-|kernel($|[=<>~]))")
 VER_CONSTRAINT = re.compile(r"[=<>~]")
 
@@ -60,8 +64,11 @@ def load_core_libs(manifest_path):
         return set(), set()
     with open(manifest_path, encoding="utf-8") as f:
         data = json.load(f)
-    libs = set()
+    libs = set(IMPLICIT_BASE_LIBS)
     sonames = set()
+    # 镜像内已装包清单（write-base-manifest.sh 从 <profile>.manifest 提取），
+    # 覆盖 libc / libgcc 等直接编进镜像、不产独立 APK 的核心包。
+    libs.update(data.get("installed_packages") or [])
     for name, info in (data.get("core_libs") or {}).items():
         libs.add(name)
         libs.add(dep_name(name))

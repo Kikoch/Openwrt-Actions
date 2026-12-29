@@ -33,12 +33,23 @@ if [ -z "$KERNEL_RELEASE" ]; then
 fi
 [ -n "$KERNEL_RELEASE" ] || KERNEL_RELEASE="unknown"
 
-# LIBC_VERSION：从 bin/packages/*/base/libc-*.apk 文件名读取
-LIBC_APK="$(find "$TOPDIR/bin/packages" -type f -name 'libc-*.apk' -print -quit 2>/dev/null || true)"
+# 基础固件镜像内已装包清单（<profile>.manifest，格式 "name - version"）。
+# libc / libgcc 等直接编进镜像、不产独立 APK，core_libs 从 index.raw.json
+# 提取不到它们，必须用这份清单补齐底座已装包，否则日更兼容守门会误杀全量包。
+MANIFEST_FILE="$(find "$TOPDIR/bin/targets" -maxdepth 3 -name '*.manifest' -print -quit 2>/dev/null || true)"
+
+# LIBC_VERSION：优先从镜像 manifest 读取，退回 bin/packages/*/base/libc-*.apk
 LIBC_VERSION="unknown"
-if [ -n "$LIBC_APK" ]; then
-  LIBC_VERSION="$(basename "$LIBC_APK" | sed -E 's/^libc-(.*)\.apk$/\1/')"
+if [ -n "$MANIFEST_FILE" ]; then
+  LIBC_VERSION="$(awk -F' - ' '$1=="libc" {print $2; exit}' "$MANIFEST_FILE")"
 fi
+if [ -z "$LIBC_VERSION" ] || [ "$LIBC_VERSION" = "unknown" ]; then
+  LIBC_APK="$(find "$TOPDIR/bin/packages" -type f -name 'libc-*.apk' -print -quit 2>/dev/null || true)"
+  if [ -n "$LIBC_APK" ]; then
+    LIBC_VERSION="$(basename "$LIBC_APK" | sed -E 's/^libc-(.*)\.apk$/\1/')"
+  fi
+fi
+[ -n "$LIBC_VERSION" ] || LIBC_VERSION="unknown"
 
 # 核心库清单（libustream / libopenssl / libc / libubox 等）由 build-apk-feed.sh
 # 产出的 index.raw.json 提取；日更 APK 据此校验 soname 与版本约束是否与底座一致。
@@ -46,9 +57,9 @@ COMPAT="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}/scripts/apk-compa
 RAW_INDEX="${FEED_OUT}/index.raw.json"
 
 python3 - "$OUT_DIR/${DEVICE}.json" "$DEVICE" "$SOURCE_REF" "$REVISION" "$KERNEL_RELEASE" "$LIBC_VERSION" \
-  "$RAW_INDEX" "$COMPAT" <<'PY'
+  "$RAW_INDEX" "$COMPAT" "${MANIFEST_FILE:-}" <<'PY'
 import importlib.util, json, os, sys
-path, device, ref, rev, krel, libc, raw_index, compat_path = sys.argv[1:9]
+path, device, ref, rev, krel, libc, raw_index, compat_path, manifest_file = sys.argv[1:10]
 spec = importlib.util.spec_from_file_location("apk_compat", compat_path)
 compat = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(compat)
@@ -57,6 +68,13 @@ core_libs = compat.extract_core_libs(raw_index) if os.path.isfile(raw_index) els
 if not core_libs:
     print(f"::warning::未从 {raw_index} 提取到核心库清单，日更兼容性校验将退化", file=sys.stderr)
 
+installed = []
+if manifest_file and os.path.isfile(manifest_file):
+    with open(manifest_file, encoding="utf-8") as f:
+        installed = sorted({line.split(" - ", 1)[0].strip() for line in f if " - " in line})
+if not installed:
+    print(f"::warning::未找到镜像 manifest，底座已装包清单为空", file=sys.stderr)
+
 data = {
     "device": device,
     "base_ref": ref,
@@ -64,10 +82,11 @@ data = {
     "kernel_release": krel,
     "libc_version": libc,
     "core_libs": core_libs,
+    "installed_packages": installed,
     "apk_feed": f"https://kikoch.github.io/PonWrt-Actions/packages/{device}/packages.adb",
 }
 with open(path, "w") as f:
     json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
     f.write("\n")
-print(f"底座清单: {device} ref={ref} kernel={krel} libc={libc} core_libs={len(core_libs)}")
+print(f"底座清单: {device} ref={ref} kernel={krel} libc={libc} core_libs={len(core_libs)} installed={len(installed)}")
 PY

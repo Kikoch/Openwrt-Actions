@@ -72,8 +72,9 @@ if not keep:
     for _, why in excluded:
         key = why.split(":", 1)[0]
         reasons[key] = reasons.get(key, 0) + 1
+    sample = "; ".join(f"{n}:{w}" for n, w in excluded[:20])
     raise SystemExit(f"::error::兼容过滤后 0 个 APK（总 {len(pkgs)}），剔除原因分布: {reasons}；"
-                     f"请检查 base manifest core_libs")
+                     f"前 20 条明细: {sample}；请检查 base manifest")
 
 for fn in keep:
     if not os.path.isfile(os.path.join(dest, fn)):
