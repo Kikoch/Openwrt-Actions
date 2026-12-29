@@ -217,7 +217,10 @@ jobs:
         make download -j8
         JOBS=$(( $(nproc) + 1 ))
         make -j"$JOBS"
-        ls -l bin/packages/*/*/*.apk | head -20
+        # 不用 `ls | head`：APK 多时 head 提前关闭管道会让 ls 收到 SIGPIPE，
+        # 在 bash -eo pipefail 下导致整步 exit 2（编译其实已成功）。
+        ls -l bin/packages/*/*/*.apk > "$RUNNER_TEMP/apk-list.txt"
+        head -20 "$RUNNER_TEMP/apk-list.txt"
 
     - name: Build userspace APK feed
       if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
