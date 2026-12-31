@@ -37,10 +37,13 @@ make defconfig
 
 # 零漂移断言: seed 是 make defconfig 后的 .config 快照。任何差异都说明
 #   feed pin / 补丁 / 配方 发生了变化（符号被静默丢弃或新增）。
-if ! cmp -s "$SEED" .config; then
+# TARGET_uml 只在 Linux x86_64 宿主解析(target/linux/uml/Makefile 的 HOST_ARCH 判断),
+#   seed 保留 x86_64 规范形态; 非 x86_64 宿主 defconfig 会少这一行, 比较时忽略。
+strip_uml() { grep -v '^# CONFIG_TARGET_uml is not set$' "$1" || true; }
+if ! diff -q <(strip_uml "$SEED") <(strip_uml .config) >/dev/null; then
   echo "FATAL: make defconfig 改动了 seed（.config != $SEED）"
-  diff -u "$SEED" .config | head -60 || true
-  err "FATAL: seed 漂移 (defconfig 改了 .config):${NL}$(diff -u "$SEED" .config | head -40 || true)"
+  diff -u <(strip_uml "$SEED") <(strip_uml .config) | head -60 || true
+  err "FATAL: seed 漂移 (defconfig 改了 .config):${NL}$(diff -u <(strip_uml "$SEED") <(strip_uml .config) | head -40 || true)"
   exit 1
 fi
 echo "=== seed 零漂移: $SEED ==="
