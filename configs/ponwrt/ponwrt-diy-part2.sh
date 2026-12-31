@@ -1,11 +1,13 @@
 #!/bin/bash
-# DIY 后置脚本: 完全按 PonWrt 官方 CI 的方式组装配置
-#   1) kconfig.pl 合并 configs/an7581.config + configs/release.config (官方方法)
-#   2) 追加只编 Nokia XG-040G-MD (UBI) 的设备选择 (纯追加, 不做 sed 手术)
-#   3) 追加自定义附加包 (ponwrt-extra.config)
-#   4) make defconfig 展开
-#   5) 一组 defconfig 之后的硬校验 (关键驱动 / 指定包含 / 已砍包不许复活 /
-#      DEBUG_INFO / ccache) —— 全部在 40 秒内出结果, 不用白编 3.5 小时
+# DIY 后置脚本: 使用 fork 里提交的完整 seed configs/xg040g-md.config
+#   1) cp configs/xg040g-md.config .config
+#   2) make defconfig
+#   3) 断言 defconfig 后 .config 与 seed 逐字节一致（零漂移）
+#   4) 原有编译前硬校验（关键驱动 / 指定包含 / 砍包 / DEBUG_INFO / ccache / UPnP）
+#
+# 2027-01-01: 原先的 kconfig.pl 合并 + 设备选择 + ponwrt-extra.config 追加
+# 改为 seed（seed 的生成方式见 Kikoch/ponwrt 的 configs/xg040g-md.config
+# 提交说明）。改包/改配置请改 fork 里的 seed 并提交，不再改本仓库。
 
 set -e
 
@@ -23,39 +25,25 @@ esc() { local s="${1//%/%25}"; printf '%s' "${s//$'\n'/%0A}"; }
 NL=$'\n'
 err() { echo "::error::$(esc "$1")"; printf '%s\n' "$1"; }
 
-# 1. 官方合并方式 (与 .github/workflows/release.yml 一致)
-./scripts/kconfig.pl + \
-  configs/an7581.config \
-  configs/release.config > .config
+SEED=configs/xg040g-md.config
+if [ ! -f "$SEED" ]; then
+  echo "FATAL: 缺 $SEED —— 当前源码不是 Kikoch/ponwrt 的 xg040g-md 分支?"
+  err "FATAL: 缺 $SEED"
+  exit 1
+fi
 
-# 2. 设备选择 + 必须关掉 MULTI_PROFILE
-#
-#    官方 configs/an7581.config 第 58 行带 CONFIG_TARGET_MULTI_PROFILE=y,
-#    会把该 target 下全部 ~13 个设备都编一遍。三个后果:
-#      a) 编译从 ~1h 涨到 ~2h50m;
-#      b) 产物里混进一堆无关设备的镜像;
-#      c) .config 里出现多个 CONFIG_TARGET_DEVICE_*=y, 编译步骤把
-#         DEVICE_NAME 写进 $GITHUB_ENV 时变成多行, runner 直接报
-#         "Invalid format '<第二行>'" 并把整个编译步骤打失败 (run #15 就是这么挂的,
-#         校验步骤根本没跑到)。
-#
-#    怎么关: scripts/target-metadata.pl:242 里 TARGET_MULTI_PROFILE 与
-#    legacy 的 TARGET_<conf>_<profile> 同在一个 choice 中(互斥),
-#    显式选中 legacy 符号即可把它顶掉。两个符号形态都要写:
-#      - CONFIG_TARGET_airoha_an7581_DEVICE_<profile>        legacy, 在 choice 里
-#      - CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_<profile> 新版 menuconfig 符号
-#        (由 scripts/target-metadata.pl:314 生成, 只在 MULTI_PROFILE 下用于多选)
-cat >> .config << 'EOF'
-# CONFIG_TARGET_MULTI_PROFILE is not set
-CONFIG_TARGET_airoha_an7581_DEVICE_nokia_xg-040g-md-ubi=y
-CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_nokia_xg-040g-md-ubi=y
-EOF
-
-# 3. 追加自定义附加包 (OpenClash/DDNS/中文/WireGuard 等)
-[ -e "$GITHUB_WORKSPACE/$CONFIG_FILE" ] && cat "$GITHUB_WORKSPACE/$CONFIG_FILE" >> .config
-
-# 4. 展开为完整配置
+cp "$SEED" .config
 make defconfig
+
+# 零漂移断言: seed 是 make defconfig 后的 .config 快照。任何差异都说明
+#   feed pin / 补丁 / 配方 发生了变化（符号被静默丢弃或新增）。
+if ! cmp -s "$SEED" .config; then
+  echo "FATAL: make defconfig 改动了 seed（.config != $SEED）"
+  diff -u "$SEED" .config | head -60 || true
+  err "FATAL: seed 漂移 (defconfig 改了 .config):${NL}$(diff -u "$SEED" .config | head -40 || true)"
+  exit 1
+fi
+echo "=== seed 零漂移: $SEED ==="
 
 # 诊断 (2026-10-06): 无论后面哪条断言炸, 先把相关符号的**真实值**发成注解。
 # 这样一次运行就能定位, 不用"改一点推一次"地猜。
@@ -64,23 +52,7 @@ make defconfig
 # 2026-10-06 追加: WiFi 全家桶 / 冗余 PHY / hwmon / i2c-core 同样只观测,
 #   因为 feeds 里的 luci-app-* 有可能 DEPENDS wpad 把它们 select 回来。
 SYMS="$(grep -aE 'shellsync|kmod-macvlan|luci-app-iptv|iptv-zh-cn|adblock|kmod-mppe|ovpn-backports|libi2c|i2c-tools|i2c-core|hwmon-core|mt76|mt791|cfg80211|mac80211|PACKAGE_wpad|PACKAGE_hostapd|wireless-regdb|wifi-scripts|nl80211|PACKAGE_iw=|zn515|phy-realtek|phy-maxlinear|rtl826x|KERNEL_DEBUG|CCACHE|CONFIG_DEVEL|COLLECT_KERNEL_DEBUG|luci-theme|luci-i18n-ddns|luci-proto-wireguard|PACKAGE_zram|PACKAGE_kmod-zram|udptunnel|PACKAGE_luci-compat|nft-tproxy|inet-diag|airoha-npu|BUSYBOX_CONFIG_DEVMEM|RUST_TOOLCHAIN|USE_RUST' .config | sort -u || true)"
-echo "::warning::$(esc "defconfig 之后的相关符号实况:${NL}${SYMS}")"
 
-# 早失败: Rust 工具链未生效会在 1.5 小时编译末尾才报 cargo: No such file or directory。
-# toolchain/Config.in 的 choice 以 RUST_TOOLCHAINOPTS 为提示条件, 缺它时
-# CONFIG_RUST_TOOLCHAIN_PREBUILT 会被 defconfig 丢弃, 但 USE_RUST_TOOLCHAIN 仍为 y,
-# 核心 rust-package.mk 指向未安装的 cargo -> airoha-ponctl 编译必炸。这里 40 秒内拦住。
-for sym in CONFIG_RUST_TOOLCHAINOPTS CONFIG_RUST_TOOLCHAIN_PREBUILT CONFIG_USE_RUST_TOOLCHAIN; do
-  if ! grep -q "^${sym}=y" .config; then
-    echo "FATAL: ${sym} 在 defconfig 之后不是 y —— Rust 工具链不会安装"
-    err "FATAL: ${sym} 在 defconfig 之后不是 y${NL}$(grep -aE 'RUST_TOOLCHAIN|USE_RUST' .config | sort -u || true)"
-    exit 1
-  fi
-done
-echo "=== Rust prebuilt 工具链已在 .config 生效 ==="
-
-# 早失败: MULTI_PROFILE 若还开着, 后面会白编两个多小时, 而且编译步骤
-# 写 $GITHUB_ENV 时会因为多行直接被打失败。这里几十秒内就拦住。
 if grep -q '^CONFIG_TARGET_MULTI_PROFILE=y' .config; then
   echo "FATAL: CONFIG_TARGET_MULTI_PROFILE 仍为 y, 会编译全部设备"
   echo "       (产物混杂 + 编译步骤 DEVICE_NAME 多行导致 runner 报 Invalid format)"

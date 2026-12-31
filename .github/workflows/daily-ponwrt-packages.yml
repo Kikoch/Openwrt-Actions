@@ -11,9 +11,13 @@
 name: Daily PonWrt userspace APK feed
 
 on:
-  schedule:
-    # 20:15 UTC = 北京时间次日 04:15；与 ZWRT-Actions 仓库 04:10 日更同窗口错峰 5 分钟
-    - cron: '15 20 * * *'
+  # 2027-01-01 (P0): 主构建线切到 Kikoch/ponwrt xg040g-md 后, 本日更线的
+  #   底座语义(base_ref=上游 sha)与 fork 不一致, 且依赖的构建期注入脚本
+  #   (apply-pon-driver-patches / extra.config)已删除。先停掉定时器, 等 P1
+  #   把 base.json 拆成 upstream_base/fork_head 并让本线适配 fork 后再恢复。
+  # schedule:
+  #   # 20:15 UTC = 北京时间次日 04:15；与 ZWRT-Actions 仓库 04:10 日更同窗口错峰 5 分钟
+  #   - cron: '15 20 * * *'
   workflow_dispatch:
     inputs:
       upstream_ref:
@@ -183,12 +187,6 @@ jobs:
       if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       run: cd openwrt && ./scripts/feeds update -a && ./scripts/feeds install -a
 
-    - name: Apply PON driver patches
-      if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
-      run: |
-        chmod +x scripts/apply-pon-driver-patches.sh
-        cd openwrt && "$GITHUB_WORKSPACE/scripts/apply-pon-driver-patches.sh"
-
     - name: Sync upstream userspace packages
       if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
@@ -199,6 +197,8 @@ jobs:
       run: bash "$GITHUB_WORKSPACE/scripts/sync-upstream-userspace.sh"
 
     - name: Load configuration
+      # P1 待改: 本线仍 checkout 上游 base_ref 树, 而 diy-part2 现在要求 fork 的
+      #   configs/xg040g-md.config(零漂移断言)。手动运行会在此 FATAL, 属预期。
       if: steps.base.outputs.skip != 'true' && steps.upstream.outputs.skip != 'true'
       shell: bash
       run: |

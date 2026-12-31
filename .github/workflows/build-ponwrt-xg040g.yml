@@ -1,44 +1,22 @@
 #=================================================
 # Build PonWrt (Nokia XG-040G-MD UBI, 保留 PON 光口)
 #
-# 构建方法对齐 PonWrt 官方 CI (.github/workflows/release.yml):
-#   kconfig.pl 合并 configs + make defconfig + make
+# 2027-01-01 起: 构建 Kikoch/ponwrt 的 xg040g-md 分支(基线 d9dd3a49f7, 覆盖层
+#   全部落在 fork 提交里):
+#   - feeds.conf      : 全部 feed ^sha 钉死到 18.1 同期(packages/luci/routing/
+#                       telephony/video/pon_userspace 上游, pon_drivers 指向
+#                       Kikoch/openwrt-pon-drivers xg040g-md = r69 + 949 MBI 修复)
+#   - configs/xg040g-md.config : 完整 .config seed; diy-part2 只做 defconfig +
+#                       零漂移断言 + 原有产物前硬校验
+#   - package/luci-app-airoha-npu : 内嵌(原为 diy-part1 外部 clone)
+#   - patches-6.18/9999-01..06 : 947 SRAM 拥塞(2) + 4 个 c2dec 回移修复
+#   - files / APK 源注入仍由本仓脚本完成(inject-fwupdate-defaults.sh)
 #
-# 2026-11-04 起策略: 纯上游 + 两个上游定点修复 (各自可开关)
-#   - patches/airoha-xpon/  : 上游 issue #49 的 MBI RX 溢出风暴补丁
-#       症状: int=0x00008000 fifo=0x00000180 刷屏 -> PPPoE 掉线且永不恢复
-#       修法: 风暴达阈值(32次/60s)触发 MAC epoch 复位
-#       实测: 死锁 463s + 手动 network restart -> 17.6s 全自动 (两型号验证)
-#       应用点: feeds install 之后改 pon_drivers feed 源码
-#   - patches/airoha-kernel/: 上游 PR #64 的 947 SRAM 拥塞剖面
-#       症状: lan2/lan3 互联网方向卡 300-500M, lan1/lan4 正常
-#       修法: AN7581 QDMA0/QDMA1 按 SDK 16K SRAM 剖面初始化动态阈值
-#       应用点: diy-part1 按 sha256 幂等注入; 上游 c2dec6dfb 已自带同款补丁,
-#               此时自动跳过, 避免重复打补丁导致 target/linux failed (run 52117159254)
-#   开关: 手动 dispatch 时 mbi_fix=no / sram_fix=no 可分别关掉
+# 本文件只负责: 定版(refs/ponwrt.fork-ref, 默认 xg040g-md) → 编译 → 校验 → 发布。
+# 不再在构建期注入 947 / 949 / Rust include 补丁(那些都进了 fork)。
 #
-# 2026-11-03 曾改为纯上游零补丁 (run #23 补丁被上游覆盖 / run #36 组 ID 碰撞)。
-#   本次只回加上游自己已实测的修复, 不再自创改法, 且每个都带应用断言。
-#   上游 69cd3e269 已含 EN8811H 复位时序修复, lan1 2.5G 冷启动无需本地改
-#
-# 2026-11-10 抬基线: 03c1345447 -> d9dd3a49f7 (上游 641 个提交, 内核 6.18.55 -> 6.18.60)
-#   - CVE-2026-98432 随内核 bump 已消失, 不再接受该代价
-#   - 两个补丁已在新基线上复核 (见 docs/或本次提交说明):
-#       949: 对驱动 HEAD 2789b97 (PKG_RELEASE 69) git apply --check 通过, 仅行号偏移
-#       947: 在 6.18.60 源码上按字母序 git apply 完整 172 个上游补丁 (172/172 通过),
-#            再链式应用 947-01 -> 947-02 均成功; 落地断言与编译期依赖符号全在
-#            (airoha_is_7581 / qdma->eth / qdma[2] / REG_LMGR_INIT_CFG /
-#            TXQ_CNGST_* / airoha_qdma_rr|wr|rmw); 函数插在 airoha_qdma_init_qos 之后
-#   - 上游新增且对本机有用: 928 ppe/bind_rate debugfs 可写、915-02 卸载流带 DSCP、
-#     999 mt7530 trap BPDU/LLDP、KASLR、EN7572 TX 就绪回报+MD32 重载 (驱动 69)
-#   - 机型定义/DTS 逐字未变
-#   - 注意: 默认 feeds 不 pin, 驱动会跟到当时 master; 别"pin 不动只重编"造成混血
-#   自动编译: 由 auto-build-ponwrt.yml 每 6h 检查上游并触发
-#
-# 包组成 2026-10-08: 恢复 IPTV (luci-app-iptv + luci-i18n-iptv-zh-cn),
-#   移除 adblock 全家 (luci-app-adblock-fast / adblock-fast /
-#   luci-i18n-adblock-fast-zh-cn + gawk/grep/sed/coreutils-sort)
-# 编译后执行 scripts/verify-ponwrt.sh 做产物层校验
+# 手动 dispatch 可覆盖 source_ref(任意 fork ref); 产物名/Release 仍沿用
+# PonWrt_<device>_<date> 约定。
 #=================================================
 
 name: Build PonWrt XG-040G-MD
@@ -51,17 +29,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "PonWrt 源码 ref (留空=用默认 pin 的已知良好版本)"
+        description: "Kikoch/ponwrt 的 ref (留空=用 refs/ponwrt.fork-ref, 默认 xg040g-md)"
         required: false
         default: ""
-      pin_feeds:
-        description: "固定 feeds 到 configs/ponwrt/ponwrt-feeds.conf 的旧提交 (默认 no=跟随上游 HEAD)"
-        required: false
-        default: "no"
-        type: choice
-        options:
-          - "no"
-          - "yes"
       skip_verify:
         description: "跳过产物层校验 (仅排障用, yes/no)"
         required: false
@@ -70,22 +40,6 @@ on:
         options:
           - "no"
           - "yes"
-      mbi_fix:
-        description: "应用 MBI RX 溢出复位补丁 (上游 issue #49, 修早上拨号断开死锁)"
-        required: false
-        default: "yes"
-        type: choice
-        options:
-          - "yes"
-          - "no"
-      sram_fix:
-        description: "本地补 947 SRAM 剖面 (上游 c2dec6dfb 已内置同款, 仅回退时生效)"
-        required: false
-        default: "yes"
-        type: choice
-        options:
-          - "yes"
-          - "no"
       release:
         description: "是否创建 Release (yes/no)"
         required: false
@@ -95,34 +49,24 @@ on:
       - main
       - master
     paths:
-      - "configs/ponwrt/ponwrt-extra.config"
+      - "refs/ponwrt.fork-ref"
       - "configs/ponwrt/ponwrt-diy-part1.sh"
       - "configs/ponwrt/ponwrt-diy-part2.sh"
-      - "configs/ponwrt/ponwrt-feeds.conf"
       - "configs/ponwrt/ponwrt-required-packages.txt"
       # 用本线专属入口, 不要写共用的 scripts/verify-firmware.sh:
       # paths 是 OR 语义, 共用文件会让改一次校验把其它线也一起拉起来。
       - "scripts/verify-ponwrt.sh"
-      # 补丁本身改动必须触发本线; 只影响 PonWrt (不会拉起其它线)
-      - "patches/airoha-kernel/**"
-      - "patches/airoha-xpon/**"
-      - "scripts/apply-pon-driver-patches.sh"
-      - "scripts/fix-pon-userspace-rust-include.sh"
-      # 2026-12-27: refs/ponwrt.last-built-ref 由 auto-build-ponwrt.yml 在派发成功后
-      # 回写，不再放进 push.paths，否则一次上游更新会触发「push + dispatch」两次构建。
-      # 手动改 pin 后请直接 Run workflow。
-      # 注入逻辑仍在本文件里, 改它也要真编一次。
+      # 2027-01-01: 构建期注入(947/949/Rust include)已删除, 补丁与配置在 fork 提交里。
       # 本文件是本线专属, 其它线的 paths 不含它, 不会误拉起。
       - ".github/workflows/build-ponwrt-xg040g.yml"
 
 env:
-  REPO_URL: https://github.com/pbs05/ponwrt
-  # pin 唯一真相源 = refs/ponwrt.last-built-ref（2026-12-19 外置）。
-  # auto-build-ponwrt.yml 每 6h 维护该文件；手动 dispatch 的 source_ref 可覆盖。
-  CONFIG_FILE: configs/ponwrt/ponwrt-extra.config
+  REPO_URL: https://github.com/Kikoch/ponwrt
+  # fork 分支唯一真相源 = refs/ponwrt.fork-ref（默认 xg040g-md）。
+  # 手动 dispatch 的 source_ref 可覆盖。上游基线记录在 fork 分支提交里。
+  FORK_REF_FILE: refs/ponwrt.fork-ref
   DIY_P1_SH: configs/ponwrt/ponwrt-diy-part1.sh
   DIY_P2_SH: configs/ponwrt/ponwrt-diy-part2.sh
-  FEEDS_CONF: configs/ponwrt/ponwrt-feeds.conf
   REQUIRED_PKGS: configs/ponwrt/ponwrt-required-packages.txt
   # 产物层校验目标
   EXPECT_PROFILE: nokia_xg-040g-md-ubi
@@ -201,16 +145,17 @@ jobs:
         df -hT $PWD
         REF="${{ github.event.inputs.source_ref }}"
         if [ -z "$REF" ]; then
-          REF="$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/refs/ponwrt.last-built-ref")"
+          REF="$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/$FORK_REF_FILE" 2>/dev/null || true)"
         fi
         if [ -z "$REF" ]; then
-          echo "::error::refs/ponwrt.last-built-ref 为空，无法确定源码 ref"
+          echo "::error::$FORK_REF_FILE 为空，无法确定 fork ref"
           exit 1
         fi
-        echo "Building from: $REF"
+        echo "Building from: $REPO_URL @ $REF"
         git clone $REPO_URL openwrt
         cd openwrt
-        git checkout -q $REF
+        git checkout -q "$REF"
+        echo "FORK_REF=$REF" >> $GITHUB_ENV
         echo "SOURCE_REF=$(git rev-parse HEAD)" >> $GITHUB_ENV
         ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
 
@@ -236,12 +181,12 @@ jobs:
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/dl
-        key: ponwrt-dl-${{ hashFiles('configs/ponwrt/ponwrt-feeds.conf') }}
+        key: ponwrt-dl-${{ hashFiles('openwrt/feeds.conf') }}
         restore-keys: |
           ponwrt-dl-
 
     - name: Cache ccache
-      # 配合 configs/ponwrt/ponwrt-extra.config 里的 CONFIG_CCACHE=y。OpenWrt 的 CCACHE_DIR 默认落在
+      # 配合 fork seed configs/xg040g-md.config 里的 CONFIG_CCACHE=y。OpenWrt 的 CCACHE_DIR 默认落在
       # $(TOPDIR)/.ccache = /workdir/openwrt/.ccache。
       # 这是跨构建复用 C 编译结果的唯一手段 —— 只缓存 dl/ 的话, 工具链和几百个包
       # 每次都要从零编, 3.5 小时里绝大部分就耗在这。首次要多编一个 tools/ccache 4.13.3。
@@ -249,35 +194,28 @@ jobs:
       uses: actions/cache@v4
       with:
         path: /workdir/openwrt/.ccache
-        key: ponwrt-ccache-${{ hashFiles('configs/ponwrt/ponwrt-feeds.conf', 'configs/ponwrt/ponwrt-extra.config', 'configs/ponwrt/ponwrt-diy-part2.sh') }}
+        key: ponwrt-ccache-${{ hashFiles('openwrt/feeds.conf') }}
         restore-keys: |
           ponwrt-ccache-
 
     - name: Load feeds
       run: |
-        # 默认 (含 push / 定时自动构建) 一律使用源码自带 feeds.conf.default,
-        # 跟随上游 HEAD —— 与 pbs05/ponwrt 官方 CI 完全一致。
-        # 只有显式 pin_feeds=yes 才覆盖成 configs/ponwrt/ponwrt-feeds.conf 里的旧提交 (复现用途)。
-        if [ "${{ github.event.inputs.pin_feeds }}" = "yes" ] && [ -e "$FEEDS_CONF" ]; then
-          echo "pin_feeds=yes: 使用固定 feeds $FEEDS_CONF"
-          cp "$FEEDS_CONF" openwrt/feeds.conf.default
-        else
-          echo "使用源码自带 feeds.conf.default (跟随上游 HEAD, 等同官方 CI)"
+        # fork 分支自带 feeds.conf（全部 ^sha 钉死到 18.1 同期）；scripts/feeds
+        # 存在 feeds.conf 时不再读 feeds.conf.default，这里只做存在性/语法校验。
+        if [ ! -e openwrt/feeds.conf ]; then
+          echo "::error::fork 缺 feeds.conf（应构建 xg040g-md 或其派生分支）"
+          exit 1
         fi
         # 语法预检: scripts/feeds 的 parse_file 用 s/#.+$// 去注释, 要求 # 后
         # 至少有一个字符。只有 # 的行不会被剥掉, 随后匹配 src-<type> 失败并 die
-        # (退出码 25), 构建会在前三分钟挂掉且报错很隐晦。这里提前拦住。
-        if grep -nE '^#[[:space:]]*$' openwrt/feeds.conf.default; then
-          echo "FATAL: feeds.conf.default 含只有 # 的行, scripts/feeds 会解析失败 (exit 25)"
+        # (退出码 25)。这里提前拦住。
+        if grep -nE '^#[[:space:]]*$' openwrt/feeds.conf; then
+          echo "FATAL: feeds.conf 含只有 # 的行, scripts/feeds 会解析失败 (exit 25)"
           exit 1
         fi
-        awk '!/^[[:space:]]*#/ && NF {print "  " $0}' openwrt/feeds.conf.default | head -20
+        awk '!/^[[:space:]]*#/ && NF {print "  " $0}' openwrt/feeds.conf | head -20
 
-    - name: Run DIY part1 (自定义前置脚本)
-      env:
-        # 非 workflow_dispatch 触发 (push / repository_dispatch) 时 inputs 为空,
-        # 表达式判 false -> 默认 '1' 启用。只有手动选 no 才关。
-        WITH_SRAM_FIX: ${{ github.event.inputs.sram_fix == 'no' && '0' || '1' }}
+    - name: Run DIY part1 (缓存卫生)
       run: |
         chmod +x $DIY_P1_SH
         cd openwrt
@@ -286,36 +224,10 @@ jobs:
     - name: Update feeds
       run: cd openwrt && ./scripts/feeds update -a
 
-    # 2026-12-27: immortalwrt/packages 3a9f8b5d42 移除 feeds/packages/lang/rust/,
-    # pon_userspace 的 airoha-ponctl / airoha-pon-daemons 仍引用旧路径 -> 迁到核心助手。
-    # Update feeds 会 dump 每个 Makefile 生成 feeds/<name>.index, 旧 include 会导致
-    # 两处 "ERROR: please fix ...Makefile" 且 index 缺包定义；迁移后重刷 pon_userspace
-    # 索引，保证 Install feeds 拿到完整包定义。
-    - name: Fix pon_userspace Rust include (packages feed 移除 rust/host)
-      run: |
-        chmod +x scripts/fix-pon-userspace-rust-include.sh
-        cd openwrt
-        "$GITHUB_WORKSPACE/scripts/fix-pon-userspace-rust-include.sh"
-        ./scripts/feeds update pon_userspace
-
     - name: Install feeds
       run: cd openwrt && ./scripts/feeds install -a
 
-    # 必须放在 feeds install 之后: airoha-xpon 驱动在 pon_drivers feed 里,
-    # 而 feeds 源码要 update 之后才存在 (diy-part1 阶段还没有)。
-    - name: Apply PON driver patches (上游 issue #49)
-      env:
-        WITH_MBI_FIX: ${{ github.event.inputs.mbi_fix == 'no' && '0' || '1' }}
-      run: |
-        if [ "$WITH_MBI_FIX" != "1" ]; then
-          echo "mbi_fix=no: 跳过 MBI RX 溢出复位补丁 (上游默认行为)"
-          exit 0
-        fi
-        chmod +x scripts/apply-pon-driver-patches.sh
-        cd openwrt
-        "$GITHUB_WORKSPACE/scripts/apply-pon-driver-patches.sh"
-
-    - name: Load configuration (官方 kconfig 合并 + 附加包)
+    - name: Load configuration (fork seed + 零漂移断言)
       # 显式 shell: bash —— 既拿回 pipefail (默认的 `bash -e {0}` 没有, 失败会被吞掉),
       # 也才能在下面用 `脚本 | tee` 判退出码。
       #
@@ -366,7 +278,7 @@ jobs:
       # 一直到 verify 的源码断言才发现。写明 shell: bash 才会加 -o pipefail。
       shell: bash
       env:
-        # --- ccache（配合 configs/ponwrt/ponwrt-extra.config 的 CONFIG_CCACHE=y）---
+        # --- ccache（配合 fork seed configs/xg040g-md.config 的 CONFIG_CCACHE=y）---
         # rules.mk 自己会 export CCACHE_BASEDIR / CCACHE_NOCOMPRESS, 这里只补它没设的。
         CCACHE_DIR: /workdir/openwrt/.ccache
         CCACHE_MAXSIZE: 1500M
@@ -564,8 +476,8 @@ jobs:
         files: ${{ env.FIRMWARE }}/*
         body: |
           PonWrt 云编译固件 - Nokia XG-040G-MD (UBI)
-          源码: pbs05/ponwrt @ ${{ env.SOURCE_REF }}
-          feeds: 默认跟随上游 HEAD (明细见产物内 build-info.txt)
+          源码: Kikoch/ponwrt ${{ env.FORK_REF }} @ ${{ env.SOURCE_REF }}（基线 pbs05/ponwrt d9dd3a49f7）
+          feeds: fork feeds.conf 钉死到 18.1 同期（明细见产物内 build-info.txt）
           编译时间: ${{ env.FILE_DATE }}
           含完整 PON 光口支持 (XG-PON)
           已通过产物校验: profile ${{ env.EXPECT_PROFILE }} / 板名 ${{ env.EXPECT_BOARD }}

@@ -93,10 +93,13 @@ jobs:
               -f upstream_ref="$UP"
             echo "仅用户态变更 -> 已派发 daily-ponwrt-packages.yml"
           else
+            # 2027-01-01: 编译对象改为 Kikoch/ponwrt 的 xg040g-md 分支(feed/补丁/
+            # seed 全在 fork 提交里)，不再把上游 sha 当 source_ref 传(上游新提交
+            # 不在 fork 里, checkout 会失败)。上游 HEAD 变动只当作"该重编 fork"的
+            # 触发器; 基线何时 rebase 到新上游由人工/后续 P1 流程决定。
             gh workflow run build-ponwrt-xg040g.yml \
-              --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
-              -f source_ref="$UP"
-            echo "内核/平台变更或 force=yes -> 已派发 build-ponwrt-xg040g.yml"
+              --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
+            echo "内核/平台变更或 force=yes -> 已派发 build-ponwrt-xg040g.yml (fork xg040g-md)"
           fi
 
       - name: Bump pin (only after dispatch succeeded)
