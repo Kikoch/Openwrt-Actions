@@ -1,6 +1,6 @@
 {
   "apk_feed": "https://kikoch.github.io/PonWrt-Actions/packages/xg-040g-md/packages.adb",
-  "base_ref": "553af91bcaf2b0c8058f7ef2492097279028b35f",
+  "base_ref": "568603e9720c025d6f6ac3cb06c718951735fb94",
   "core_libs": {
     "libjson-c5": {
       "provides": [
@@ -16,13 +16,6 @@
       ],
       "version": "5.1.5-r11"
     },
-    "libmbedtls21": {
-      "provides": [
-        "libmbedtls",
-        "libmbedtls-any"
-      ],
-      "version": "3.6.7-r1"
-    },
     "libnl-tiny1": {
       "provides": [
         "libnl-tiny",
@@ -34,20 +27,20 @@
       "provides": [
         "libopenssl-conf-any"
       ],
-      "version": "3.5.9-r2"
+      "version": "3.5.10-r1"
     },
     "libopenssl-legacy": {
       "provides": [
         "libopenssl-legacy-any"
       ],
-      "version": "3.5.9-r2"
+      "version": "3.5.10-r1"
     },
     "libopenssl3": {
       "provides": [
         "libopenssl",
         "libopenssl-any"
       ],
-      "version": "3.5.9-r2"
+      "version": "3.5.10-r1"
     },
     "libpcre2": {
       "provides": [
@@ -55,32 +48,32 @@
       ],
       "version": "10.49-r2"
     },
-    "libubox20261103": {
+    "libubox20261127": {
       "provides": [
         "libubox",
         "libubox-any"
       ],
-      "version": "2026.11.03~a396f38a-r1"
+      "version": "2026.11.27~18441876-r1"
     },
     "libubus-lua": {
       "provides": [
         "libubus-lua-any"
       ],
-      "version": "2026.10.28~db20eff5-r1"
+      "version": "2026.11.23~faa929a7-r1"
     },
-    "libubus20261028": {
+    "libubus20261123": {
       "provides": [
         "libubus",
         "libubus-any"
       ],
-      "version": "2026.10.28~db20eff5-r1"
+      "version": "2026.11.23~faa929a7-r1"
     },
     "libuci20250120": {
       "provides": [
         "libuci",
         "libuci-any"
       ],
-      "version": "2025.12.02~66127cd7-r1"
+      "version": "2026.03.12~74f6277a-r1"
     },
     "libustream-openssl20201210": {
       "provides": [
@@ -214,7 +207,7 @@
     "kmod-wireguard",
     "libatomic1",
     "libblkid1",
-    "libblobmsg-json20261103",
+    "libblobmsg-json20261127",
     "libbpf1",
     "libc",
     "libcomerr0",
@@ -229,12 +222,11 @@
     "libiwinfo-data",
     "libiwinfo20230701",
     "libjson-c5",
-    "libjson-script20261103",
+    "libjson-script20261127",
     "liblua5.1.5",
     "liblucihttp-lua",
     "liblucihttp-ucode",
     "liblucihttp0",
-    "libmbedtls21",
     "libmnl0",
     "libmount1",
     "libncurses6",
@@ -256,9 +248,9 @@
     "libruby4.0",
     "libsmartcols1",
     "libss2",
-    "libubox20261103",
+    "libubox20261127",
     "libubus-lua",
-    "libubus20261028",
+    "libubus20261123",
     "libuci20250120",
     "libuclient20201210",
     "libucode20261009",
@@ -361,7 +353,7 @@
     "wireguard-tools",
     "zlib"
   ],
-  "kernel_release": "6.18.60",
+  "kernel_release": "6.18.67",
   "libc_version": "1.2.6-r5",
-  "revision": "r43249-553af91bca"
+  "revision": "r44558-568603e972"
 }
